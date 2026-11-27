@@ -219,9 +219,14 @@ export interface Processing {
   /** Reduce the plane by keeping the low frequencies of its transform, not by block means.
    *  A filtered view is always reduced that way (ADR 013). */
   fbin?: boolean;
-  /** Sharp filter profile (Butterworth of order 4) instead of the Gaussian one. */
-  sharp?: boolean;
+  /** Profile of the filters; left out for the natural one, which the server takes then. */
+  profile?: FilterProfile;
 }
+
+/** How fast a filter falls around its cut-off, where its gain is always one half: "natural",
+ *  1 / (1 + (f d)²), the low-pass of cryoSPARC; "gauss", a Gaussian; "sharp", a Butterworth of
+ *  order 4 (ADR 016). */
+export type FilterProfile = "natural" | "gauss" | "sharp";
 
 /** Answer of /api/cryo/gain/check: which orientation of a gain flattens a movie best. */
 export interface GainCheck {

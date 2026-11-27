@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiError, buildQuery, decodePlane, decodeSpectrum } from "../src/api/client";
-import { formatLink, parseLink } from "../src/state/url";
+import { formatLink, type LinkState, parseLink } from "../src/state/url";
 
 const headers = (h: Record<string, string>) => ({ get: (name: string) => h[name] ?? null });
 
@@ -51,7 +51,7 @@ describe("queries", () => {
 
 describe("links", () => {
   it("round-trips a full view", () => {
-    const state = {
+    const state: LinkState = {
       path: "cryo/session 1/movie.eer",
       index: { t: 7, c: 0, z: 2 },
       options: { group: 40, superres: 1 },
@@ -61,13 +61,29 @@ describe("links", () => {
       cryo: {
         lowpass: 20, highpass: 500, average: 5, spectrum: true, gain: "cryo/session 1/ref.gain", gainOrient: 6, gainInvert: true,
         fourierBin: true, picks: "cryo/job 5/particles.star", picksFlipY: true, picksDiameter: 180, picksMinScore: -0.25,
-        sharp: true, filtersOff: true,
+        profile: "sharp", filtersOff: true,
       },
       gallery: true,
     };
     const link = formatLink(state);
     expect(link.startsWith("#path=cryo%2Fsession+1%2Fmovie.eer")).toBe(true);
     expect(parseLink(link)).toEqual(state);
+  });
+
+  it("names the profile of the filters in a link, and still reads the older links", () => {
+    const at = (cryo: LinkState["cryo"]) => formatLink({ path: "a.mrc", index: { t: 0, c: 0, z: 0 }, options: {}, cryo });
+    // the natural profile is the default: nothing to say
+    expect(at({ lowpass: 20, profile: "natural" })).toBe("#path=a.mrc&lp=20");
+    expect(at({ lowpass: 20, profile: "gauss" })).toBe("#path=a.mrc&lp=20&fp=gauss");
+    expect(at({ lowpass: 20, profile: "sharp" })).toBe("#path=a.mrc&lp=20&fp=sharp");
+    expect(parseLink("#path=a.mrc&lp=20").cryo).toEqual({ lowpass: 20 });
+    expect(parseLink("#path=a.mrc&lp=20&fp=gauss").cryo).toEqual({ lowpass: 20, profile: "gauss" });
+    // "fs=1" was the sharp profile before the profiles had names
+    expect(parseLink("#path=a.mrc&lp=20&fs=1").cryo).toEqual({ lowpass: 20, profile: "sharp" });
+    expect(parseLink("#path=a.mrc&lp=20&fs=1&fp=gauss").cryo).toEqual({ lowpass: 20, profile: "gauss" });
+    // a name that is not one is not handed to the server
+    expect(parseLink("#path=a.mrc&lp=20&fp=butter").cryo).toEqual({ lowpass: 20 });
+    expect(parseLink("#path=a.mrc&lp=20&fp=natural").cryo).toEqual({ lowpass: 20 });
   });
 
   it("keeps links short for default settings", () => {

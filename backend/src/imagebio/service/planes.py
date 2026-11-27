@@ -35,7 +35,13 @@ from imagebio.cryo.gain import (
 from imagebio.io.registry import Registry, default_registry
 from imagebio.proc.binning import bin_mean, binned_shape, crop
 from imagebio.proc.ctf import CtfEstimate, estimate_ctf
-from imagebio.proc.fourier import fourier_crop, fourier_filter, power_spectrum
+from imagebio.proc.fourier import (
+    DEFAULT_PROFILE,
+    FilterProfile,
+    fourier_crop,
+    fourier_filter,
+    power_spectrum,
+)
 from imagebio.proc.stats import PlaneStats, plane_stats
 
 __all__ = ["MAX_BIN", "GainCheck", "GainSpec", "PlaneResult", "PlaneService", "Processing"]
@@ -76,7 +82,7 @@ class Processing:
 
     ``t_end``: the plane becomes the mean of frames ``t..t_end`` (inclusive). ``gain``: it is
     multiplied by a gain reference and its defective pixels are filled. ``lowpass`` and
-    ``highpass``: resolution filters in Å, of the sharp (Butterworth) profile when ``sharp``.
+    ``highpass``: resolution filters in Å, of the given ``profile`` (``proc/fourier.py``).
     ``apix``: Å per pixel given by the user, for files that do not store their pixel size (it
     takes precedence over the file's value).
 
@@ -91,7 +97,7 @@ class Processing:
     apix: float | None = None
     gain: GainSpec | None = None
     fourier_bin: bool = False
-    sharp: bool = False
+    profile: FilterProfile = DEFAULT_PROFILE
 
     @property
     def identity(self) -> bool:
@@ -121,7 +127,7 @@ class Processing:
             self.apix if filtered else None,
             gain,
             self.fourier_bin,
-            self.sharp and filtered,
+            self.profile if filtered else None,  # without a filter, no profile tells planes apart
         )
 
 
@@ -139,7 +145,12 @@ def _filter_pixel(info: DatasetInfo, proc: Processing) -> tuple[float, float]:
 
 def _filter(plane: Plane, proc: Processing, apix_x: float, apix_y: float) -> Plane:
     return fourier_filter(
-        plane, apix_x=apix_x, apix_y=apix_y, lowpass=proc.lowpass, highpass=proc.highpass, sharp=proc.sharp
+        plane,
+        apix_x=apix_x,
+        apix_y=apix_y,
+        lowpass=proc.lowpass,
+        highpass=proc.highpass,
+        profile=proc.profile,
     )
 
 

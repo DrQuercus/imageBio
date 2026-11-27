@@ -1,15 +1,25 @@
 """Fourier-space processing for cryo-EM display: resolution filters in Å, power spectrum.
 
 Filters are defined by the *resolution* at which their gain is one half: a 20 Å low-pass keeps
-what is coarser than 20 Å. Their profile is Gaussian (soft), or Butterworth of order 4 (sharp:
-flat up to near the cut-off, then steep). Frequencies are physical (cycles per Å), so the pixel
-size is required, and anisotropic pixels are handled.
+what is coarser than 20 Å. Three profiles (``PROFILES``), all with that same cut-off:
+
+* ``natural``: ``1 / (1 + (f d)^2)``, a squared Butterworth of order 1. It falls slowly and has
+  a long tail: finer detail is damped, not removed, so the noise keeps a fine grain and the
+  particles their edges. It is the low-pass of cryoSPARC (``lowpass2`` of cryosparc-tools, at
+  its default order), and the default here (ADR 016).
+* ``gauss``: ``0.5 ** ((f d)^2)``. Almost nothing is left of detail twice finer than the
+  cut-off: smooth, and blurred.
+* ``sharp``: ``1 / (1 + (f d)^8)``, a squared Butterworth of order 4: flat up to near the
+  cut-off, then steep. To isolate a band; it rings a little near sharp edges.
+
+Frequencies are physical (cycles per Å), so the pixel size is required, and anisotropic pixels
+are handled.
 """
 
 from __future__ import annotations
 
 import math
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 import numpy as np
 import numpy.typing as npt
@@ -17,7 +27,26 @@ import numpy.typing as npt
 from imagebio.core.errors import InvalidRequestError
 from imagebio.core.model import Plane
 
-__all__ = ["fourier_crop", "fourier_filter", "next_fast_len", "power_spectrum", "radial_profile"]
+__all__ = [
+    "DEFAULT_PROFILE",
+    "PROFILES",
+    "FilterProfile",
+    "fourier_crop",
+    "fourier_filter",
+    "next_fast_len",
+    "power_spectrum",
+    "radial_profile",
+]
+
+FilterProfile = Literal["natural", "gauss", "sharp"]
+PROFILES: Final[tuple[FilterProfile, ...]] = ("natural", "gauss", "sharp")
+DEFAULT_PROFILE: Final[FilterProfile] = "natural"
+#: How far the response of a filter reaches in real space, in cut-off lengths: the image is
+#: extended that far by reflection. Gaussian of half-gain resolution d: standard deviation of
+#: d * sqrt(ln 2) / (pi * sqrt 2) ~ 0.19 d, four of them. Order 1: its response decays like
+#: exp(-2 pi r / d), slower than a Gaussian in the end (3 % of its weight lies beyond 0.75 d,
+#: 0.6 % beyond d). Order 4 rings: twice as far as the Gaussian.
+_REACH: Final[dict[FilterProfile, float]] = {"natural": 1.0, "gauss": 0.75, "sharp": 1.5}
 
 _LN2 = math.log(2.0)
 _MAX_TILES = 400
@@ -65,14 +94,14 @@ def _resolution(name: str, value: float | None) -> float | None:
     return float(value)
 
 
-def _low(r2: npt.NDArray[np.float32], cutoff: float, sharp: bool) -> npt.NDArray[np.float32]:
+def _low(r2: npt.NDArray[np.float32], cutoff: float, profile: FilterProfile) -> npt.NDArray[np.float32]:
     """Gain of a low-pass of half-gain resolution ``cutoff`` Å at squared frequencies ``r2``."""
     u = r2 * np.float32(cutoff * cutoff)  # (f d)^2
-    if not sharp:
+    if profile == "gauss":
         return np.asarray(np.exp(-_LN2 * u), dtype=np.float32)
-    with np.errstate(over="ignore"):  # (f d)^8 beyond float32: the gain is 0, as it should be
-        one = np.float32(1.0)
-        return one / (one + (u * u) ** 2)
+    one = np.float32(1.0)
+    with np.errstate(over="ignore"):  # (f d)^2 or ^8 beyond float32: the gain is 0, as it should be
+        return one / (one + u) if profile == "natural" else one / (one + (u * u) ** 2)
 
 
 def fourier_filter(
@@ -82,7 +111,7 @@ def fourier_filter(
     apix_y: float | None = None,
     lowpass: float | None = None,
     highpass: float | None = None,
-    sharp: bool = False,
+    profile: FilterProfile = DEFAULT_PROFILE,
 ) -> Plane:
     """Low-pass, high-pass or band-pass, with cut-offs given as resolutions in Å.
 
@@ -90,10 +119,10 @@ def fourier_filter(
     * ``highpass=d`` removes variations coarser than ``d`` Å: gain 0.5 at 1/d. The mean of the
       image is kept, so the grey levels stay where they were.
     * Both: a band-pass (``lowpass`` must be the finer resolution).
-    * ``sharp``: the gain of a low-pass at frequency ``f`` is ``1 / (1 + (f d)^8)`` (a squared
-      Butterworth of order 4) instead of ``0.5 ** ((f d)^2)``. At 2d it keeps 99.6 % instead
-      of 84 %, at d/2 it lets 0.4 % through instead of 6 %; it rings a little near sharp
-      edges. A high-pass is one minus the low-pass of the same cut-off, in both profiles.
+    * ``profile``: the shape of the gain around the cut-off (see the module). At 2d the three
+      keep 80 % (natural), 84 % (gauss) and 99.6 % (sharp); at d/2 they let 20 %, 6 % and 0.4 %
+      through; at d/4, 6 %, 0.002 % and nothing. A high-pass is one minus the low-pass of the
+      same cut-off, in every profile.
 
     The image is extended by mirror reflection before the transform, so that opposite edges do
     not bleed into each other (a plain FFT treats the image as periodic). NaN and Inf pixels
@@ -114,6 +143,8 @@ def fourier_filter(
         raise InvalidRequestError(
             "band-pass: the low-pass resolution must be finer (smaller) than the high-pass one"
         )
+    if profile not in PROFILES:
+        raise InvalidRequestError(f"the filter profile is one of {', '.join(PROFILES)}")
     if lowpass is None and highpass is None:
         return np.asarray(a, dtype=np.float32)
 
@@ -125,12 +156,10 @@ def fourier_filter(
         data = np.where(finite, data, np.float32(fill))
 
     h, w = data.shape
-    # Reach of the filter in real space: a Gaussian of half-gain resolution d has a standard
-    # deviation of d * sqrt(ln 2) / (pi * sqrt 2) Å ~ 0.19 d. Four of them on each side.
-    # No more than half the image on each side: a cut-off as coarse as the field of view would
-    # otherwise transform nine times the image for a border that no longer changes anything.
-    # A Butterworth response decays more slowly (it rings): twice as far.
-    reach = max(lowpass or 0.0, highpass or 0.0) * (1.5 if sharp else 0.75)
+    # Reach of the filter in real space (see _REACH). No more than half the image on each side:
+    # a cut-off as coarse as the field of view would otherwise transform nine times the image
+    # for a border that no longer changes anything.
+    reach = max(lowpass or 0.0, highpass or 0.0) * _REACH[profile]
     pad_y = min(h // 2, math.ceil(reach / apix_y))
     pad_x = min(w // 2, math.ceil(reach / apix_x))
     big_h, big_w = next_fast_len(h + 2 * pad_y), next_fast_len(w + 2 * pad_x)
@@ -149,9 +178,9 @@ def fourier_filter(
     r2 = fy[:, None] ** 2 + fx[None, :] ** 2
     gain = np.ones_like(r2)
     if lowpass is not None:
-        gain *= _low(r2, lowpass, sharp)
+        gain *= _low(r2, lowpass, profile)
     if highpass is not None:
-        gain *= 1.0 - _low(r2, highpass, sharp)
+        gain *= 1.0 - _low(r2, highpass, profile)
         gain[0, 0] = 1.0  # keep the mean
     spectrum = np.fft.rfft2(padded)
     spectrum *= gain

@@ -119,7 +119,7 @@ Les routes sont en `GET`, sauf le démarrage et l'arrêt d'une surveillance. Les
 
 - `bin=N` renvoie la moyenne des blocs N×N en `float32` (jamais un pixel sur N). `x, y, w, h` découpe une région, en pixels pleine résolution.
 - Les options d'un lecteur passent en paramètres préfixés par `opt.` : `opt.group=40&opt.superres=1` pour un film EER.
-- Les traitements du mode Cryo (voir plus bas) s'ajoutent aux routes `plane` et `stats` : `t_end`, `gain`, `gain_orient`, `gain_inv`, `lp`, `hp`, `sharp`, `apix`, `fbin`. Le spectre accepte `t_end` et le gain.
+- Les traitements du mode Cryo (voir plus bas) s'ajoutent aux routes `plane` et `stats` : `t_end`, `gain`, `gain_orient`, `gain_inv`, `lp`, `hp`, `profile`, `apix`, `fbin`. Le spectre accepte `t_end` et le gain.
 - Les plans sont compressés en zstd ou gzip quand le client l'accepte et que les données s'y prêtent.
 - Chaque réponse porte un `ETag` lié au contenu du fichier (taille et date) : un fichier modifié est relu.
 - Les erreurs sont en JSON, `{"error": {"code": …, "message": …}}`, sans chemin du serveur.
@@ -200,7 +200,7 @@ Ils sont appliqués par le serveur au plan en pleine résolution, toujours dans 
 | `t_end=N` | Le plan devient la moyenne des frames `t` à `N` incluses (accumulée en `float64`) |
 | `gain=<chemin logique>` | Multiplication par une référence de gain ; les pixels de gain nul sont des défauts, remplacés par la médiane de leurs voisins valides. `gain_orient=0..7` : orientation dans laquelle la référence est enregistrée. `gain_inv=true` : la référence est une image de coups (champ plat), convertie en `moyenne / coups` |
 | `lp=D`, `hp=D` | Passe-bas et passe-haut, coupures en Å (gain ½ à la coupure) ; les deux ensemble font un passe-bande. L'image est prolongée en miroir avant la transformée pour que les bords ne se mélangent pas ; le passe-haut conserve la moyenne |
-| `sharp=true` | Profil net des filtres : Butterworth d'ordre 4 (gain `1 / (1 + (f·d)⁸)`) au lieu du profil gaussien (`0,5^((f·d)²)`). À 20 Å, il garde 96 % à 30 Å (gaussien : 74 %) et laisse 9 % à 15 Å (gaussien : 29 %) ; il oscille un peu près des bords francs |
+| `profile=natural\|gauss\|sharp` | Profil des filtres, tous de gain ½ à la coupure `d` ([ADR 016](../docs/adr/016-profil-naturel-du-passe-bas.md)). `natural`, par défaut : `1 / (1 + (f·d)²)`, le passe-bas que publie cryoSPARC (`lowpass2`, ordre 1) ; il baisse lentement et garde un peu de détail fin (à 20 Å : 69 % à 30 Å, 20 % à 10 Å, 6 % à 5 Å). `gauss` : `0,5^((f·d)²)`, presque rien du détail deux fois plus fin que la coupure (73 % à 30 Å, 6 % à 10 Å, rien à 5 Å). `sharp` : Butterworth d'ordre 4, `1 / (1 + (f·d)⁸)`, plat puis raide (96 % à 30 Å, 9 % à 15 Å), oscille un peu près des bords francs. `sharp=true`, l'ancienne écriture, vaut `profile=sharp` ; un nom inconnu est refusé |
 | `apix=A` | Taille de pixel en Å, saisie par l'utilisateur : elle remplace celle du fichier pour les filtres, le CTF et l'export (un en-tête peut être faux). Sans aucune taille, un filtre en Å est refusé |
 | `fbin=true` | Le binning (`bin` > 1) garde les basses fréquences de la transformée de Fourier au lieu de moyenner des blocs : pas de repliement, détails plus gros que le nouveau pixel à plein contraste. Une région doit commencer sur un multiple du bin. Une vue filtrée passe toujours par Fourier ; sa région, si elle ne commence pas sur un multiple du bin, est calculée comme avant (filtre en pleine résolution, moyenne par blocs) |
 

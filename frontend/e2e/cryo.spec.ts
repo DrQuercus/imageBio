@@ -46,19 +46,24 @@ test("a low-pass in Å removes what is finer than the cut-off", async ({ page })
   await page.getByTestId("lp-20").focus();
   await page.keyboard.press("Enter"); // the mouse stays on the image
   const url = await filtered;
-  // the value under the still cursor is that of the filtered image, not the one read before
-  await expect.poll(shownValue).toBeLessThan(100.3);
+  // the value under the still cursor is that of the filtered image, not the one read before:
+  // the natural profile (gain 1 / (1 + (20 / 10)²) = 1/5 at 10 Å) leaves 0.2 of the crest
+  await expect.poll(shownValue).toBeLessThan(100.35);
+  expect(await shownValue()).toBeGreaterThan(100.05);
   expect(url).not.toContain("apix="); // the file knows its pixel size: the server uses it
-  // A Gaussian with gain 1/2 at 20 Å has gain 1/16 at 10 Å: the lattice falls to 0.044 and the
-  // noise to 0.028 (the filter keeps 0.9 % of the power of white noise at 16 px per cut-off).
-  await expect.poll(() => shownStd(page)).toBeGreaterThan(0.04);
-  await expect.poll(() => shownStd(page)).toBeLessThan(0.065);
+  expect(url).not.toContain("profile="); // nor the profile: the natural one is the server's
+  // The lattice falls to 0.2 / √2 = 0.141 and the noise to 0.033 (the filter keeps 1.2 % of
+  // the power of white noise at 16 px per cut-off): 0.145 in all.
+  await expect.poll(() => shownStd(page)).toBeGreaterThan(0.13);
+  await expect.poll(() => shownStd(page)).toBeLessThan(0.16);
   await expect(page.getByTestId("lp-20")).toHaveClass(/on/);
+  await expect(page.getByTestId("filter-natural")).toHaveClass(/on/);
+  await expect(page.getByTestId("cryo-filter")).toContainText("Filtre naturel");
   await expect(page.getByTestId("cryo-filter")).toContainText("Nyquist 2.50 Å");
   await page.waitForTimeout(300);
   await hoverPixel(page, 500, 500);
   const value = Number((await page.getByTestId("hover-value").innerText()).split(" ")[0]);
-  expect(Math.abs(value - 100)).toBeLessThan(0.3); // the grey level is kept, the lattice is gone
+  expect(Math.abs(value - 100)).toBeLessThan(0.3); // the grey level is kept, a fifth of the lattice is left
 
   // the link carries the filter
   await expect.poll(() => page.url()).toContain("lp=20");
@@ -66,7 +71,7 @@ test("a low-pass in Å removes what is finer than the cut-off", async ({ page })
   await page.goto(url.replace(/\/api\/.*/, "/#path=demo%2Flattice.mrc&lp=20"));
   await ready(page, "demo/lattice.mrc");
   await expect(page.getByTestId("lp-20")).toHaveClass(/on/);
-  await expect.poll(() => shownStd(page)).toBeLessThan(0.065);
+  await expect.poll(() => shownStd(page)).toBeLessThan(0.16);
 
   // a cut-off of one's own, then none
   await page.getByTestId("lp-input").fill("7,5"); // decimal comma, as typed on a French keyboard
@@ -79,21 +84,43 @@ test("a low-pass in Å removes what is finer than the cut-off", async ({ page })
   await expect(page.getByTestId("error")).toHaveCount(0);
 });
 
-test("the sharp profile and the key L: the same cut-off, the image before and after", async ({ page }) => {
+test("the three profiles and the key L: the same cut-off, the image before and after", async ({ page }) => {
   await openFile(page, "demo/lattice.mrc");
   const raw = Math.sqrt(0.5 + 0.09);
   await expect.poll(() => shownStd(page)).toBeCloseTo(raw, 2);
   await page.getByTestId("lp-20").click();
-  await expect.poll(() => shownStd(page)).toBeLessThan(0.065); // Gaussian: 0.052
-  const sharp = planeWith(page, "sharp=true");
+  // natural (the low-pass of cryoSPARC): a fifth of the 10 Å lattice is left, 0.145 with the noise
+  await expect.poll(() => shownStd(page)).toBeLessThan(0.16);
+  await expect.poll(() => shownStd(page)).toBeGreaterThan(0.13);
+  expect(page.url()).not.toContain("fp=");
+
+  // Gaussian: 1/16 of the lattice (0.044) and 0.9 % of the power of the noise (0.028)
+  const gauss = planeWith(page, "profile=gauss");
+  await page.getByTestId("filter-gauss").click();
+  expect(await gauss).toContain("lp=20");
+  await expect.poll(() => shownStd(page)).toBeLessThan(0.065);
+  await expect.poll(() => shownStd(page)).toBeGreaterThan(0.04);
+  await expect(page.getByTestId("cryo-filter")).toContainText("Filtre gaussien");
+  await expect(page.getByTestId("filter-gauss")).toHaveClass(/on/);
+  await expect(page.getByTestId("filter-natural")).not.toHaveClass(/on/);
+  await expect.poll(() => page.url()).toContain("fp=gauss");
+
+  const sharp = planeWith(page, "profile=sharp");
   await page.getByTestId("filter-sharp").click();
   expect(await sharp).toContain("lp=20");
-  // Butterworth of order 4: 0.4 % of the 10 Å lattice is left (6 % with the Gaussian), and
-  // a little more noise passes (1.0 % of its power instead of 0.9 %): 0.030 in all
+  // Butterworth of order 4: 0.4 % of the 10 Å lattice is left, and a little more noise passes
+  // than with the Gaussian (1.0 % of its power instead of 0.9 %): 0.030 in all
   await expect.poll(() => shownStd(page)).toBeLessThan(0.036);
   await expect.poll(() => shownStd(page)).toBeGreaterThan(0.025);
   await expect(page.getByTestId("cryo-filter")).toContainText("Filtre net");
-  await expect.poll(() => page.url()).toContain("fs=1");
+  await expect.poll(() => page.url()).toContain("fp=sharp");
+
+  // a link made before the profiles had names ("fs=1") still opens the sharp one
+  await page.goto("about:blank");
+  await page.goto(new URL("/#path=demo%2Flattice.mrc&lp=20&fs=1", await sharp).toString());
+  await ready(page, "demo/lattice.mrc");
+  await expect(page.getByTestId("filter-sharp")).toHaveClass(/on/);
+  await expect.poll(() => shownStd(page)).toBeLessThan(0.036);
 
   // L: without the filters, the settings kept; L again: with them
   await page.getByTestId("viewer").hover();

@@ -8,6 +8,7 @@ import {
   averageEnd,
   type CryoSettings,
   dirname,
+  FILTER_PROFILES,
   filterRange,
   formatResolution,
   gainCandidates,
@@ -18,6 +19,8 @@ import {
   ORIENTATION_LABELS,
   pickCandidates,
   pickDiameter,
+  profileName,
+  profileTitle,
   scoreRange,
   SLIDER_STEPS,
   sliderToAngstrom,
@@ -396,7 +399,7 @@ export function CryoPanel({ path, etag, info, cryo, onChange, t, apix, problem, 
   else if (apix) {
     filterNote = (
       <div className="note filter-note" data-testid="cryo-filter">
-        {cryo.filtersOff ? "Filtres coupés (L pour les rallumer)" : `${cryo.sharp ? "Filtre net (Butterworth)" : "Filtre gaussien"}, gain ½ à la coupure`} · Nyquist {formatResolution(2 * apix)}
+        {cryo.filtersOff ? "Filtres coupés (L pour les rallumer)" : `${profileName(cryo.profile)}, gain ½ à la coupure`} · Nyquist {formatResolution(2 * apix)}
       </div>
     );
   } else filterNote = <div className="note filter-note" />;
@@ -419,13 +422,11 @@ export function CryoPanel({ path, etag, info, cryo, onChange, t, apix, problem, 
           title="Voir l'image avec ou sans les filtres, sans perdre leurs réglages (L)"
           onClick={() => onChange({ filtersOff: !cryo.filtersOff })}>{!filtered ? "Sans filtre" : cryo.filtersOff ? "Filtres coupés" : "Filtres actifs"}</button>
         <span className="spacer" />
-        <span className="field-label inline">Profil</span>
-        <button className={cryo.sharp ? "" : "on"} data-testid="filter-soft"
-          title="Gaussien : doux, sans oscillations ; à 20 Å, il garde 74 % à 30 Å et laisse 29 % à 15 Å"
-          onClick={() => onChange({ sharp: false })}>Doux</button>
-        <button className={cryo.sharp ? "on" : ""} data-testid="filter-sharp"
-          title="Butterworth d'ordre 4 : plat jusqu'près de la coupure, puis raide ; à 20 Å, il garde 96 % à 30 Å et laisse 9 % à 15 Å. Oscille un peu près des bords francs"
-          onClick={() => onChange({ sharp: true })}>Net</button>
+        {FILTER_PROFILES.map((p) => (
+          <button key={p.id} className={cryo.profile === p.id ? "on" : ""} data-testid={`filter-${p.id}`}
+            aria-pressed={cryo.profile === p.id} title={profileTitle(p.id)}
+            onClick={() => onChange({ profile: p.id })}>{p.label}</button>
+        ))}
       </div>
       {filterNote}
 

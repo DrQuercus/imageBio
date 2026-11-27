@@ -16,7 +16,7 @@ L'ADR 006 avait écarté « filtrer la vue binnée », parce que le filtre agira
 4. **Une région hors de la grille du bin**, ou un plan trop grand pour sa transformée (24 octets par pixel au-delà de la limite de mémoire d'un plan : un EER en super-résolution, une mosaïque), est calculé comme avant (filtre en pleine résolution, découpe, moyenne par blocs), pas refusé. Le visualiseur aligne toujours ses régions.
 5. **Les statistiques suivent ce qui est montré quand le client le demande** (`/api/datasets/stats?bin=`) : pendant qu'un curseur de filtre est tenu, et seulement alors, l'histogramme et la fenêtre automatique viennent de la vue réduite. Relâché, on revient à celles du plan entier : la vue réduite a perdu le détail fin, et sa fenêtre saturerait l'image vue en pleine résolution (61 % des pixels hors de la fenêtre pour un passe-haut de 500 Å).
 6. **Le détail en pleine résolution vient au relâchement du curseur** : le visualiseur ne demande pas de région de détail tant que le curseur est tenu.
-7. **Un second profil de filtre** (`sharp=true`, Butterworth d'ordre 4) s'ajoute au profil gaussien. Il fait partie de `Processing.key()`, comme le reste.
+7. **Un second profil de filtre** (`sharp=true`, Butterworth d'ordre 4) s'ajoute au profil gaussien. Il fait partie de `Processing.key()`, comme le reste. *Remplacé par l'[ADR 016](016-profil-naturel-du-passe-bas.md) : trois profils nommés, dont le profil naturel, par défaut ; les mesures ci-dessous valent pour les trois.*
 
 ## Vérification
 

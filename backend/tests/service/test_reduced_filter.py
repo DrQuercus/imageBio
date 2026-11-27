@@ -17,7 +17,7 @@ import pytest
 
 from imagebio.core.config import Settings
 from imagebio.proc.binning import bin_mean
-from imagebio.proc.fourier import fourier_filter
+from imagebio.proc.fourier import PROFILES, FilterProfile, fourier_filter
 from imagebio.service.planes import PlaneService, Processing
 
 APIX = 1.0
@@ -69,20 +69,24 @@ def rms(a: np.ndarray) -> float:
     return float(np.sqrt(np.mean(np.square(a, dtype=np.float64))))
 
 
-@pytest.mark.parametrize("sharp", [False, True])
+@pytest.mark.parametrize("profile", PROFILES)
 @pytest.mark.parametrize(
     ("bin", "lowpass", "highpass"),
     [(2, 20.0, None), (4, 20.0, None), (4, 60.0, None), (2, 6.0, None), (4, None, 400.0), (4, 15.0, 300.0)],
 )
 def test_reducing_then_filtering_gives_the_reduction_of_the_filtered_plane(
-    image: tuple[Path, np.ndarray], bin: int, lowpass: float | None, highpass: float | None, sharp: bool
+    image: tuple[Path, np.ndarray],
+    bin: int,
+    lowpass: float | None,
+    highpass: float | None,
+    profile: FilterProfile,
 ) -> None:
     path, data = image
     svc = PlaneService(Settings())
-    proc = Processing(lowpass=lowpass, highpass=highpass, sharp=sharp)
+    proc = Processing(lowpass=lowpass, highpass=highpass, profile=profile)
     view = svc.plane(path, bin=bin, proc=proc).array
     shape = (-(-data.shape[0] // bin), -(-data.shape[1] // bin))
-    filtered = fourier_filter(data, apix_x=APIX, lowpass=lowpass, highpass=highpass, sharp=sharp)
+    filtered = fourier_filter(data, apix_x=APIX, lowpass=lowpass, highpass=highpass, profile=profile)
     reference = naive_crop(filtered, shape)
     assert view.shape == reference.shape and view.dtype == np.float32
     contrast = float(reference.std())
@@ -98,7 +102,7 @@ def test_reducing_then_filtering_gives_the_reduction_of_the_filtered_plane(
     # the block means a fast path could have used fold noise under the cut-off: kept out
     if lowpass is not None and lowpass <= 5 * APIX * bin:
         blocks = fourier_filter(
-            bin_mean(data, bin), apix_x=APIX * bin, lowpass=lowpass, highpass=highpass, sharp=sharp
+            bin_mean(data, bin), apix_x=APIX * bin, lowpass=lowpass, highpass=highpass, profile=profile
         )
         assert rms(blocks[core] - reference[core]) > 5 * rms(diff)
 
@@ -132,7 +136,7 @@ def test_the_unfiltered_reduction_is_made_once_for_every_filter(
     svc = PlaneService(Settings())
     for lp in (40.0, 30.0, 20.0, 12.0):
         svc.plane(path, bin=4, proc=Processing(lowpass=lp))
-    svc.plane(path, bin=4, proc=Processing(lowpass=20.0, highpass=500.0, sharp=True))
+    svc.plane(path, bin=4, proc=Processing(lowpass=20.0, highpass=500.0, profile="sharp"))
     svc.plane(path, bin=4, proc=Processing(fourier_bin=True))  # the unfiltered view: the same reduction
     assert calls == [(768, 1000)]
 
@@ -140,13 +144,15 @@ def test_the_unfiltered_reduction_is_made_once_for_every_filter(
 def test_regions_are_cut_from_the_filtered_reduced_plane(image: tuple[Path, np.ndarray]) -> None:
     path, data = image
     svc = PlaneService(Settings())
-    proc = Processing(lowpass=25.0, sharp=True)
+    proc = Processing(lowpass=25.0, profile="sharp")
     whole = svc.plane(path, bin=2, proc=proc).array
     tile = svc.plane(path, bin=2, region=(200, 100, 300, 250), proc=proc)
     np.testing.assert_array_equal(tile.array, whole[50:175, 100:250])
     # off the grid of the bin: the plane filtered at full resolution, then binned by blocks
     off = svc.plane(path, bin=2, region=(201, 100, 300, 250), proc=proc).array
-    reference = bin_mean(fourier_filter(data, apix_x=APIX, lowpass=25.0, sharp=True)[100:350, 201:501], 2)
+    reference = bin_mean(
+        fourier_filter(data, apix_x=APIX, lowpass=25.0, profile="sharp")[100:350, 201:501], 2
+    )
     np.testing.assert_allclose(off, reference, rtol=1e-5, atol=1e-3)
 
 

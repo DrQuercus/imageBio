@@ -26,7 +26,7 @@ async function boxes(page: Page, ids: string[]): Promise<Boxes> {
 /** The controls of the right column a user aims at, the image and the bars around it. */
 const CONTROLS = [
   "user-apix", "circle-toggle", "histogram", "min-slider", "max-slider", "min-input", "gamma-slider", "auto", "lut",
-  "lp-slider", "lp-off", "lp-input", "hp-slider", "hp-off", "hp-input", "filters-on", "filter-sharp", "fourier-bin",
+  "lp-slider", "lp-off", "lp-input", "hp-slider", "hp-off", "hp-input", "filters-on", "filter-natural", "filter-gauss", "filter-sharp", "fourier-bin",
   "spectrum-toggle", "viewer-canvas", "status", "fit", "copy-link",
 ];
 
@@ -58,6 +58,20 @@ test("a filter slider that is held stays under the pointer, and so does everythi
     await expect(page.getByTestId("stats-level")).toHaveCount(0);
     await page.waitForTimeout(600);
     expect(await boxes(page, CONTROLS), `${id} released`).toEqual(before);
+  }
+  // the profile of the filters: three buttons in a row, and the line that names the one in use
+  const before = await boxes(page, CONTROLS);
+  for (const profile of ["gauss", "sharp", "natural"]) {
+    await page.getByTestId(`filter-${profile}`).click();
+    await expect(page.getByTestId(`filter-${profile}`)).toHaveClass(/on/);
+    await page.waitForTimeout(300);
+    expect(await boxes(page, CONTROLS), `profile ${profile}`).toEqual(before);
+  }
+  // all three on the line of the switch, inside the panel
+  const row = await boxes(page, ["filters-on", "filter-natural", "filter-gauss", "filter-sharp", "lp-slider"]);
+  for (const name of ["filter-natural", "filter-gauss", "filter-sharp"]) {
+    expect(row[name]![1], name).toBe(row["filters-on"]![1]);
+    expect(row[name]![0] + row[name]![2], name).toBeLessThanOrEqual(row["lp-slider"]![0] + row["lp-slider"]![2]);
   }
   await expect(page.getByTestId("error")).toHaveCount(0);
 });

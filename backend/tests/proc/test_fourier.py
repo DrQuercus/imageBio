@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from imagebio.core.errors import InvalidRequestError
-from imagebio.proc.fourier import fourier_filter, next_fast_len, power_spectrum, radial_profile
+from imagebio.proc.fourier import PROFILES, fourier_filter, next_fast_len, power_spectrum, radial_profile
 
 RNG = np.random.default_rng(21)
 
@@ -40,7 +40,7 @@ def test_lowpass_gain_is_one_half_at_the_cutoff(apix: float):
     cutoff = 20.0  # Å
     for resolution, expected in ((cutoff, 0.5), (2 * cutoff, 0.5**0.25), (cutoff / 2, 0.5**4)):
         a = wave((512, 512), resolution / apix, angle=0.3)
-        out = fourier_filter(a, apix_x=apix, lowpass=cutoff)
+        out = fourier_filter(a, apix_x=apix, lowpass=cutoff, profile="gauss")
         assert out.dtype == np.float32 and out.shape == a.shape
         assert amplitude(out) == pytest.approx(expected, abs=0.03), resolution
 
@@ -50,12 +50,12 @@ def test_highpass_gain_and_mean_preserved():
     # gain at frequency f: 1 - 0.5 ** ((f / f_cutoff) ** 2)
     for resolution, expected in ((cutoff, 0.5), (cutoff / 4, 1 - 0.5**16), (cutoff * 2, 1 - 0.5**0.25)):
         a = wave((768, 768), resolution / apix) + 1000.0
-        out = fourier_filter(a, apix_x=apix, highpass=cutoff)
+        out = fourier_filter(a, apix_x=apix, highpass=cutoff, profile="gauss")
         assert amplitude(out, margin=120) == pytest.approx(expected, abs=0.04), resolution
         assert out.mean() == pytest.approx(1000.0, abs=0.5)  # grey levels stay in place
-    fine = fourier_filter(wave((512, 512), 8.0) + 50, apix_x=1.0, highpass=200.0)
+    fine = fourier_filter(wave((512, 512), 8.0) + 50, apix_x=1.0, highpass=200.0, profile="gauss")
     assert amplitude(fine) == pytest.approx(1.0, abs=0.02)  # detail far finer than the cut-off passes
-    coarse = fourier_filter(wave((1024, 1024), 400.0) + 50, apix_x=1.0, highpass=40.0)
+    coarse = fourier_filter(wave((1024, 1024), 400.0) + 50, apix_x=1.0, highpass=40.0, profile="gauss")
     assert amplitude(coarse, margin=200) < 0.05  # a slow gradient is removed
 
 
@@ -68,14 +68,132 @@ def test_the_sharp_profile_is_a_butterworth_of_order_4(apix: float):
         (cutoff / 2, 1 / (1 + 2.0**8)),
     ):
         a = wave((512, 512), resolution / apix, angle=0.3)
-        out = fourier_filter(a, apix_x=apix, lowpass=cutoff, sharp=True)
+        out = fourier_filter(a, apix_x=apix, lowpass=cutoff, profile="sharp")
         assert out.dtype == np.float32 and out.shape == a.shape
         assert amplitude(out, margin=60) == pytest.approx(expected, abs=0.03), resolution
     # flatter in the pass band and steeper beyond than the Gaussian of the same cut-off
     a = wave((512, 512), 30.0 / apix, angle=0.3)
-    sharp = amplitude(fourier_filter(a, apix_x=apix, lowpass=cutoff, sharp=True), margin=60)
-    soft = amplitude(fourier_filter(a, apix_x=apix, lowpass=cutoff), margin=60)
+    sharp = amplitude(fourier_filter(a, apix_x=apix, lowpass=cutoff, profile="sharp"), margin=60)
+    soft = amplitude(fourier_filter(a, apix_x=apix, lowpass=cutoff, profile="gauss"), margin=60)
     assert sharp == pytest.approx(1 / (1 + (cutoff / 30) ** 8), abs=0.03) and soft < sharp - 0.15
+
+
+@pytest.mark.parametrize("apix", [0.83, 1.0, 2.5])
+def test_the_natural_profile_is_a_butterworth_of_order_1(apix: float):
+    cutoff = 20.0  # Å; gain at frequency f: 1 / (1 + (f / f_cutoff) ** 2)
+    for resolution, expected in ((cutoff, 0.5), (2 * cutoff, 0.8), (cutoff / 2, 0.2), (cutoff / 4, 1 / 17)):
+        a = wave((512, 512), resolution / apix, angle=0.3)
+        for out in (
+            fourier_filter(a, apix_x=apix, lowpass=cutoff, profile="natural"),
+            fourier_filter(a, apix_x=apix, lowpass=cutoff),  # the default
+        ):
+            assert out.dtype == np.float32 and out.shape == a.shape
+            assert amplitude(out, margin=60) == pytest.approx(expected, abs=0.03), resolution
+    # what tells it from the Gaussian of the same cut-off: detail four times finer than the
+    # cut-off is damped to 6 %, where the Gaussian leaves nothing of it (0.5 ** 16)
+    fine = wave((512, 512), cutoff / 4 / apix, angle=0.3)
+    kept = amplitude(fourier_filter(fine, apix_x=apix, lowpass=cutoff, profile="natural"), margin=60)
+    gone = amplitude(fourier_filter(fine, apix_x=apix, lowpass=cutoff, profile="gauss"), margin=60)
+    assert kept > 0.05 and gone < 0.002
+
+
+def cryosparc_lowpass(a: np.ndarray, psize: float, cutoff: float, order: float = 1.0) -> np.ndarray:
+    """The low-pass of cryoSPARC, written from the formula of the function cryosparc-tools 5.1
+    publishes (``cryosparc.tools.lowpass2``): the gain of a square image at the wave number r
+    (cycles across the image) is 1 / (1 + (r / r_c)^(2 order)), with r_c = psize * n / cutoff
+    and an order of 1 unless one is given; the row and the column at Nyquist are zeroed. The
+    image is not extended: it is treated as periodic."""
+    n = a.shape[0]
+    assert a.shape == (n, n) and n % 2 == 0
+    ky = np.fft.fftfreq(n)[:, None] * n
+    kx = np.fft.rfftfreq(n)[None, :] * n
+    radius = psize * n / cutoff
+    gain = 1.0 / (1.0 + ((kx * kx + ky * ky) / radius**2) ** order)
+    gain[n // 2, :] = 0.0
+    gain[:, n // 2] = 0.0
+    return np.fft.irfft2(np.fft.rfft2(a.astype(np.float64)) * gain, s=a.shape)
+
+
+def without_nyquist(a: np.ndarray) -> np.ndarray:
+    """The image less its row and its column at Nyquist (the finest chequerboards)."""
+    spectrum = np.fft.rfft2(a.astype(np.float64))
+    spectrum[a.shape[0] // 2, :] = 0.0
+    spectrum[:, a.shape[1] // 2] = 0.0
+    return np.fft.irfft2(spectrum, s=a.shape)
+
+
+@pytest.mark.parametrize(("apix", "cutoff"), [(0.83, 20.0), (1.66, 20.0), (1.06, 8.0), (3.3, 30.0)])
+def test_the_natural_low_pass_is_the_one_of_cryosparc(apix: float, cutoff: float):
+    rng = np.random.default_rng(5)
+    a = rng.normal(100, 10, (512, 512)).astype(np.float32)  # noise: every frequency is there
+    ours = fourier_filter(a, apix_x=apix, lowpass=cutoff, profile="natural")
+    theirs = cryosparc_lowpass(a, apix, cutoff)
+    # Away from the edges (theirs wraps around them, ours mirrors them), the same image.
+    reach = int(np.ceil(2 * cutoff / apix)) + 4
+    core = (slice(reach, -reach), slice(reach, -reach))
+    contrast = float(theirs[core].std())
+    assert contrast > 0.5
+
+    def apart(b: np.ndarray) -> tuple[float, float]:
+        d = b[core] - theirs[core]
+        return float(np.abs(d).max()) / contrast, float(np.sqrt(np.mean(d * d))) / contrast
+
+    # The one difference of principle: cryoSPARC zeroes the row and the column at Nyquist,
+    # which we keep, damped like the rest (7 % of them is left at most here). Set aside:
+    worst, rms = apart(without_nyquist(ours))
+    assert worst < 0.02 and rms < 0.004, (worst, rms)
+    # and left in, as the image is served: under 2 % of the contrast, in single-pixel checks
+    worst, rms = apart(ours)
+    assert worst < 0.08 and rms < 0.02, (worst, rms)
+    # the two other profiles are another image altogether
+    for other in ("gauss", "sharp"):
+        different = fourier_filter(a, apix_x=apix, lowpass=cutoff, profile=other)  # type: ignore[arg-type]
+        assert apart(without_nyquist(different))[1] > 0.3
+
+
+@pytest.mark.parametrize("kind", ["lowpass", "highpass"])
+def test_the_natural_profile_reaches_further_than_the_gaussian_and_its_edges_hold(kind: str):
+    # Regression: the image was extended by 0.75 cut-off, the reach of the Gaussian. The
+    # response of the natural profile decays like exp(-2 pi r / d), not like a Gaussian: 3 %
+    # of its weight lies beyond 0.75 d, so the opposite edge of an image with a slope of ice
+    # leaked into the first pixels (1.4 % of the contrast here).
+    rng = np.random.default_rng(1)
+    n, apix = 512, 1.66
+    cutoff = 60.0 if kind == "lowpass" else 250.0
+    slope = 2.0 * (np.mgrid[0:n, 0:n][1] / n - 0.5)  # across the field: twice the noise
+    a = (slope + rng.normal(0, 1, (n, n))).astype(np.float32)
+    out = fourier_filter(a, apix_x=apix, profile="natural", **{kind: cutoff})  # type: ignore[arg-type]
+
+    # reference: the same mirror, six cut-offs wide (as far as the image allows), in float64
+    pad = min(n - 1, int(np.ceil(6 * cutoff / apix)))
+    big = np.pad(a.astype(np.float64), pad, mode="reflect")
+    fy = np.fft.fftfreq(big.shape[0])[:, None] / apix
+    fx = np.fft.rfftfreq(big.shape[1])[None, :] / apix
+    low = 1.0 / (1.0 + (fx * fx + fy * fy) * cutoff * cutoff)
+    gain = low if kind == "lowpass" else 1.0 - low
+    gain[0, 0] = 1.0
+    reference = np.fft.irfft2(np.fft.rfft2(big) * gain, s=big.shape)[pad : pad + n, pad : pad + n]
+
+    contrast = float(reference[64:-64, 64:-64].std())
+    difference = out - reference
+    if kind == "highpass":  # the mean that is kept is that of the extended image: a uniform shift
+        difference = difference - difference.mean()
+    assert float(np.abs(difference).max()) < 0.002 * contrast
+
+
+def test_the_natural_high_pass_keeps_the_mean():
+    apix, cutoff = 1.0, 80.0  # gain: 1 - 1 / (1 + (f / f_cutoff) ** 2)
+    for resolution, expected in ((cutoff, 0.5), (cutoff / 2, 0.8), (cutoff * 2, 0.2)):
+        a = wave((768, 768), resolution / apix) + 1000.0
+        out = fourier_filter(a, apix_x=apix, highpass=cutoff, profile="natural")
+        assert amplitude(out, margin=160) == pytest.approx(expected, abs=0.04), resolution
+        assert out.mean() == pytest.approx(1000.0, abs=0.5)
+
+
+def test_an_unknown_profile_is_refused():
+    a = wave((64, 64), 8.0)
+    with pytest.raises(InvalidRequestError, match="natural, gauss, sharp"):
+        fourier_filter(a, apix_x=1.0, lowpass=10.0, profile="butter")  # type: ignore[arg-type]
 
 
 def test_the_sharp_high_pass_keeps_the_mean():
@@ -86,15 +204,17 @@ def test_the_sharp_high_pass_keeps_the_mean():
         (cutoff * 2, 1 - 1 / (1 + 2.0**-8)),
     ):
         a = wave((768, 768), resolution / apix) + 1000.0
-        out = fourier_filter(a, apix_x=apix, highpass=cutoff, sharp=True)
+        out = fourier_filter(a, apix_x=apix, highpass=cutoff, profile="sharp")
         assert amplitude(out, margin=160) == pytest.approx(expected, abs=0.04), resolution
         assert out.mean() == pytest.approx(1000.0, abs=0.5)
 
 
 def test_bandpass_keeps_the_band():
     a = wave((512, 512), 6.0) + wave((512, 512), 30.0, angle=1.0) + wave((512, 512), 250.0, angle=2.0)
-    out = fourier_filter(a, apix_x=1.0, lowpass=12.0, highpass=90.0)
-    reference = fourier_filter(wave((512, 512), 30.0, angle=1.0), apix_x=1.0, lowpass=12.0, highpass=90.0)
+    out = fourier_filter(a, apix_x=1.0, lowpass=12.0, highpass=90.0, profile="gauss")
+    reference = fourier_filter(
+        wave((512, 512), 30.0, angle=1.0), apix_x=1.0, lowpass=12.0, highpass=90.0, profile="gauss"
+    )
     assert amplitude(reference) > 0.75
     residual = (out - reference)[60:-60, 60:-60]
     # what is left of the two waves outside the band: 0.5**4 = 0.06 of the fine one and
@@ -114,7 +234,7 @@ def test_edges_do_not_wrap_around():
     """A plain FFT filter would leak the bright right edge onto the dark left edge (audit CV-18)."""
     a = np.zeros((200, 300), np.float32)
     a[:, -30:] = 1000.0
-    out = fourier_filter(a, apix_x=1.0, lowpass=40.0)
+    out = fourier_filter(a, apix_x=1.0, lowpass=40.0, profile="gauss")
     assert np.abs(out[:, :30]).max() < 1.0
     assert out[:, -10:].min() > 900.0
     naive = np.fft.irfft2(
@@ -184,13 +304,13 @@ def test_the_widest_accepted_values_give_finite_images():
     rng = np.random.default_rng(12)
     a = rng.normal(100, 10, (48, 64)).astype(np.float32)
     for apix in (1e-4, 1.0, 1e7):
-        for sharp in (False, True):  # (f d)^8 overflows float32 at the far ends: a gain of 0 or 1
-            flat = fourier_filter(a, apix_x=apix, lowpass=1e7, sharp=sharp)
+        for profile in PROFILES:  # (f d)^8 overflows float32 at the far ends: a gain of 0 or 1
+            flat = fourier_filter(a, apix_x=apix, lowpass=1e7, profile=profile)
             assert np.isfinite(flat).all()
-            kept = fourier_filter(a, apix_x=apix, highpass=1e7, sharp=sharp)
+            kept = fourier_filter(a, apix_x=apix, highpass=1e7, profile=profile)
             # the grey level stays: the mean of the mirror-padded image, close to the image's own
             assert np.isfinite(kept).all() and kept.mean() == pytest.approx(a.mean(), abs=0.5)
-            fine = fourier_filter(a, apix_x=apix, lowpass=1e-3, highpass=1e7, sharp=sharp)
+            fine = fourier_filter(a, apix_x=apix, lowpass=1e-3, highpass=1e7, profile=profile)
             assert np.isfinite(fine).all()
     nothing = fourier_filter(a, apix_x=1e-4, lowpass=1e7)  # a cut-off of 1 mm on a field of 6 pm
     assert nothing.std() < 1e-3 and nothing.mean() == pytest.approx(a.mean(), abs=0.5)

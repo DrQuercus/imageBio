@@ -1,7 +1,7 @@
 /** Cryo mode, pure logic: what is asked of the server (frame average, resolution filters) and
  *  the geometry of a power spectrum (where a resolution lies, which rings to draw). */
 
-import type { DirEntry, PicksResponse, Processing } from "../api/types";
+import type { DirEntry, FilterProfile, PicksResponse, Processing } from "../api/types";
 
 export interface CryoSettings {
   /** Low-pass cut-off in Å (detail finer than this is removed), or null. */
@@ -10,8 +10,8 @@ export interface CryoSettings {
   highpass: number | null;
   /** The filters are kept but not applied (key L: the image before and after). */
   filtersOff: boolean;
-  /** Sharp filter profile (Butterworth of order 4) instead of the Gaussian one. */
-  sharp: boolean;
+  /** How fast the filters fall around their cut-off (see FILTER_PROFILES). */
+  profile: FilterProfile;
   /** Number of consecutive frames averaged, starting at the current one. 1: no average. */
   average: number;
   /** Show the power spectrum next to the image. */
@@ -38,7 +38,7 @@ export const NO_CRYO: CryoSettings = {
   lowpass: null,
   highpass: null,
   filtersOff: false,
-  sharp: false,
+  profile: "natural",
   average: 1,
   spectrum: false,
   gain: null,
@@ -50,6 +50,52 @@ export const NO_CRYO: CryoSettings = {
   picksDiameter: null,
   picksMinScore: null,
 };
+
+/** The profiles of the filters, in the order of their buttons. All have a gain of one half
+ *  at the cut-off; they differ in how fast they fall around it (proc/fourier.py, ADR 016). */
+export const FILTER_PROFILES: readonly { id: FilterProfile; label: string; name: string; about: string }[] = [
+  {
+    id: "natural",
+    label: "Naturel",
+    name: "Filtre naturel",
+    about: "Le passe-bas de cryoSPARC (Butterworth d'ordre 1) : il baisse lentement et garde un peu de détail fin, ce qui laisse les particules nettes sur un fond au grain fin",
+  },
+  {
+    id: "gauss",
+    label: "Lisse",
+    name: "Filtre gaussien",
+    about: "Gaussien, sans oscillations : il ne laisse rien du détail bien plus fin que la coupure ; l'image est lisse, le fond fait des taches",
+  },
+  {
+    id: "sharp",
+    label: "Net",
+    name: "Filtre net",
+    about: "Butterworth d'ordre 4 : plat jusqu'près de la coupure, puis raide. Oscille un peu près des bords francs",
+  },
+];
+
+/** Gain of a low-pass of cut-off `cutoff` (Å) on a detail of size `resolution` (Å): what is
+ *  left of its amplitude, between 0 and 1. The same formulas as the server (proc/fourier.py). */
+export function lowpassGain(profile: FilterProfile, cutoff: number, resolution: number): number {
+  const u = (cutoff / resolution) ** 2;
+  if (profile === "gauss") return 0.5 ** u;
+  return 1 / (1 + (profile === "natural" ? u : u ** 4));
+}
+
+/** A profile in two words, for the line under the filters. */
+export function profileName(profile: FilterProfile): string {
+  return FILTER_PROFILES.find((p) => p.id === profile)?.name ?? "Filtre";
+}
+
+/** What a profile does at a cut-off of 20 Å, in words: the text under the mouse on its button. */
+export function profileTitle(profile: FilterProfile): string {
+  const entry = FILTER_PROFILES.find((p) => p.id === profile);
+  const percent = (resolution: number): string => {
+    const gain = 100 * lowpassGain(profile, 20, resolution);
+    return gain < 0.5 ? "rien" : `${gain.toFixed(0)} %`;
+  };
+  return `${entry?.about ?? ""}. À 20 Å, il garde ${percent(30)} à 30 Å, et laisse ${percent(15)} à 15 Å, ${percent(10)} à 10 Å, ${percent(5)} à 5 Å`;
+}
 
 /** The eight orientations of a gain reference, in the order of the server (cryo/gain.py). */
 export const ORIENTATION_LABELS = [
@@ -176,7 +222,7 @@ export function processingOf(
     if (cryo.highpass !== null) proc.hp = cryo.highpass;
     if (proc.lp !== undefined || proc.hp !== undefined) {
       if (!apixFromFile) proc.apix = apix;
-      if (cryo.sharp) proc.sharp = true;
+      if (cryo.profile !== "natural") proc.profile = cryo.profile;
     }
   }
   Object.assign(proc, gainOf(cryo));
@@ -196,7 +242,7 @@ export function gainOf(cryo: CryoSettings): Pick<Processing, "gain" | "gain_orie
 /** Identifies a processing in cache keys. */
 export function processingKey(proc: Processing): string {
   const gain = proc.gain ? `${proc.gain_orient ?? 0}${proc.gain_inv ? "i" : ""}:${proc.gain}` : "";
-  return `${proc.t_end ?? ""};${proc.lp ?? ""};${proc.hp ?? ""};${proc.apix ?? ""};${gain};${proc.fbin ? "f" : ""};${proc.sharp ? "s" : ""}`;
+  return `${proc.t_end ?? ""};${proc.lp ?? ""};${proc.hp ?? ""};${proc.apix ?? ""};${gain};${proc.fbin ? "f" : ""};${proc.profile ?? ""}`;
 }
 
 /** Directory of a logical path ("root/a/b.eer" gives "root/a"). */

@@ -3,7 +3,12 @@ import type { DirEntry, PicksResponse } from "../src/api/types";
 import {
   angstromToSlider,
   averageEnd,
+  type CryoSettings,
+  FILTER_PROFILES,
   filterRange,
+  lowpassGain,
+  profileName,
+  profileTitle,
   niceAngstrom,
   SLIDER_STEPS,
   sliderToAngstrom,
@@ -340,15 +345,45 @@ describe("filter sliders", () => {
   });
 
   it("switching the filters off keeps them but asks for nothing", () => {
-    const filtered = { ...NO_CRYO, lowpass: 20, highpass: 400, sharp: true };
-    expect(processingOf(filtered, 0, 1, 1.25, true)).toEqual({ lp: 20, hp: 400, sharp: true });
+    const filtered: CryoSettings = { ...NO_CRYO, lowpass: 20, highpass: 400, profile: "sharp" };
+    expect(processingOf(filtered, 0, 1, 1.25, true)).toEqual({ lp: 20, hp: 400, profile: "sharp" });
     expect(processingOf({ ...filtered, filtersOff: true }, 0, 1, 1.25, true)).toEqual({});
     // nor complains about filters that are not applied
     expect(filterProblem({ ...filtered, filtersOff: true }, null)).toBeNull();
     expect(filterProblem(filtered, null)).toContain("Taille de pixel inconnue");
     // the profile means nothing without a filter
-    expect(processingOf({ ...NO_CRYO, sharp: true }, 0, 1, 1.25, true)).toEqual({});
-    expect(processingKey({ lp: 20, sharp: true })).not.toBe(processingKey({ lp: 20 }));
+    expect(processingOf({ ...NO_CRYO, profile: "sharp" }, 0, 1, 1.25, true)).toEqual({});
+    expect(processingKey({ lp: 20, profile: "sharp" })).not.toBe(processingKey({ lp: 20 }));
+  });
+
+  it("names the profile of a filter, except the natural one, which is the server's", () => {
+    expect(NO_CRYO.profile).toBe("natural");
+    expect(processingOf({ ...NO_CRYO, lowpass: 20 }, 0, 1, 1.25, true)).toEqual({ lp: 20 });
+    expect(processingOf({ ...NO_CRYO, lowpass: 20, profile: "gauss" }, 0, 1, 1.25, true)).toEqual({ lp: 20, profile: "gauss" });
+    expect(processingOf({ ...NO_CRYO, highpass: 300, profile: "sharp" }, 0, 1, 1.25, true)).toEqual({ hp: 300, profile: "sharp" });
+    const keys = new Set([processingKey({ lp: 20 }), processingKey({ lp: 20, profile: "gauss" }), processingKey({ lp: 20, profile: "sharp" })]);
+    expect(keys.size).toBe(3);
+    expect(FILTER_PROFILES.map((p) => p.id)).toEqual(["natural", "gauss", "sharp"]);
+  });
+
+  it("knows what each profile leaves of a detail", () => {
+    // one half at the cut-off, whatever the profile
+    for (const { id } of FILTER_PROFILES) expect(lowpassGain(id, 20, 20)).toBeCloseTo(0.5, 12);
+    // natural: 1 / (1 + (d / r)²), the published low-pass of cryoSPARC at its default order
+    expect(lowpassGain("natural", 20, 40)).toBeCloseTo(0.8, 12);
+    expect(lowpassGain("natural", 20, 10)).toBeCloseTo(0.2, 12);
+    expect(lowpassGain("natural", 20, 5)).toBeCloseTo(1 / 17, 12);
+    // Gaussian: 0.5 ^ ((d / r)²); Butterworth of order 4: 1 / (1 + (d / r)⁸)
+    expect(lowpassGain("gauss", 20, 10)).toBeCloseTo(1 / 16, 12);
+    expect(lowpassGain("gauss", 20, 40)).toBeCloseTo(0.5 ** 0.25, 12);
+    expect(lowpassGain("sharp", 20, 10)).toBeCloseTo(1 / 257, 12);
+    expect(lowpassGain("sharp", 20, 40)).toBeCloseTo(256 / 257, 12);
+    // the sentences under the mouse carry those numbers
+    expect(profileTitle("natural")).toContain("garde 69 % à 30 Å, et laisse 36 % à 15 Å, 20 % à 10 Å, 6 % à 5 Å");
+    expect(profileTitle("gauss")).toContain("garde 73 % à 30 Å, et laisse 29 % à 15 Å, 6 % à 10 Å, rien à 5 Å");
+    expect(profileTitle("sharp")).toContain("garde 96 % à 30 Å, et laisse 9 % à 15 Å, rien à 10 Å, rien à 5 Å");
+    expect(profileName("natural")).toBe("Filtre naturel");
+    expect(profileName("gauss")).toBe("Filtre gaussien");
   });
 
   it("sends a typed pixel size, even one that replaces the file's", () => {

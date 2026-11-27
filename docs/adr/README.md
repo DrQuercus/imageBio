@@ -16,6 +16,7 @@ Une décision par fichier. Chaque fichier donne le contexte, la décision, ses c
 | [010](010-exploitation.md) | Exploitation : pile réduite, secret partagé avec le proxy, sauvegarde de l'index, `/metrics` | Acceptée |
 | [011](011-programmes-externes.md) | Programmes externes (MotionCor3, CTFFIND) : listes d'arguments déclarées, isolement, tour de rôle | Acceptée, jamais essayée avec les vrais programmes |
 | [012](012-rapport-de-collecte.md) | Rapport de qualité d'une collecte (HTML autonome, JSON, CSV) et microscope d'une session | Acceptée |
-| [013](013-filtrer-la-vue-reduite.md) | Une vue réduite filtrée est réduite dans Fourier, puis filtrée ; profil de filtre net | Acceptée |
+| [013](013-filtrer-la-vue-reduite.md) | Une vue réduite filtrée est réduite dans Fourier, puis filtrée ; profil de filtre net | Acceptée, point 7 remplacé par 016 |
 | [014](014-page-de-parametres.md) | Page de paramètres : groupes et rôle d'administrateur gérés par imageBio, réglages modifiables par un administrateur | Acceptée |
 | [015](015-cles-et-assistants.md) | Clés personnelles en lecture seule, client et serveur MCP pour les scripts et les assistants | Acceptée, jamais essayée avec un vrai assistant |
+| [016](016-profil-naturel-du-passe-bas.md) | Trois profils de filtre nommés ; le naturel, celui du passe-bas de cryoSPARC, par défaut | Acceptée, jamais comparée sur de vraies images |

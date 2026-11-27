@@ -569,6 +569,45 @@ def test_a_power_beyond_float32_does_not_break_the_profile(client, tree: Tree):
     assert client.get(SPECTRUM, params={"path": "public/huge.tif", "tile": 32}).status_code == 200
 
 
+def test_filter_profiles(client, tree: Tree):
+    """Three profiles by name; without one, the natural one (the low-pass of cryoSPARC)."""
+    frames = tree.frames  # type: ignore[attr-defined]
+    path = {"path": "public/frames.mrc", "t": 1}
+    default = client.get(PLANE, params={**path, "lp": 10})
+    tags = {default.headers["etag"]}
+    for profile in ("natural", "gauss", "sharp"):
+        r = client.get(PLANE, params={**path, "lp": 10, "profile": profile})
+        assert r.status_code == 200, r.text
+        np.testing.assert_allclose(
+            decode(r),
+            fourier_filter(frames[1], apix_x=1.25, lowpass=10, profile=profile),
+            rtol=1e-5,
+            atol=1e-4,
+        )
+        tags.add(r.headers["etag"])
+    assert len(tags) == 3  # one answer each, and the default is one of them
+    assert (
+        client.get(PLANE, params={**path, "lp": 10, "profile": "natural"}).headers["etag"]
+        == default.headers["etag"]
+    )
+    assert not np.allclose(
+        decode(default), decode(client.get(PLANE, params={**path, "lp": 10, "profile": "gauss"})), atol=1e-3
+    )
+    # the older way to ask for the sharp one (links made before the profiles had names)
+    old = client.get(PLANE, params={**path, "lp": 10, "sharp": "true"})
+    named = client.get(PLANE, params={**path, "lp": 10, "profile": "sharp"})
+    assert old.headers["etag"] == named.headers["etag"]
+    # a name wins over it; a name that is not one is refused, with the names that are
+    assert (
+        client.get(PLANE, params={**path, "lp": 10, "profile": "gauss", "sharp": "true"}).headers["etag"]
+        != named.headers["etag"]
+    )
+    refused = client.get(PLANE, params={**path, "lp": 10, "profile": "butter"})
+    assert refused.status_code == 400 and "natural, gauss, sharp" in refused.json()["error"]["message"]
+    for route in (STATS, PLANE):
+        assert client.get(route, params={**path, "lp": 10, "profile": "x" * 40}).status_code == 400
+
+
 def test_sharp_filters_and_statistics_of_a_reduced_view(client, tree: Tree):
     frames = tree.frames  # type: ignore[attr-defined]
     path = {"path": "public/frames.mrc", "t": 1}
@@ -576,7 +615,10 @@ def test_sharp_filters_and_statistics_of_a_reduced_view(client, tree: Tree):
     sharp = client.get(PLANE, params={**path, "lp": 10, "sharp": "true"})
     assert sharp.status_code == 200 and sharp.headers["etag"] != soft.headers["etag"]
     np.testing.assert_allclose(
-        decode(sharp), fourier_filter(frames[1], apix_x=1.25, lowpass=10, sharp=True), rtol=1e-5, atol=1e-4
+        decode(sharp),
+        fourier_filter(frames[1], apix_x=1.25, lowpass=10, profile="sharp"),
+        rtol=1e-5,
+        atol=1e-4,
     )
     # without a filter the profile means nothing: the same answer, the same tag
     plain = client.get(PLANE, params=path)
