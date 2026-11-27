@@ -19,6 +19,9 @@ interface Props {
 }
 
 const PAGE = 500;
+/** What a filter searches: the whole folder, read in pages of this size, up to this many names. */
+const SEARCH_PAGE = 5000;
+const SEARCH_MAX = 100_000;
 
 function formatSize(bytes: number): string {
   const units = ["o", "Ko", "Mo", "Go", "To"];
@@ -103,6 +106,28 @@ export function FileBrowser({ current, onOpen, onError, onDirectory, onPicks, pi
       .then((next) => setListing({ ...next, entries: [...listing.entries, ...next.entries], offset: 0 }))
       .catch((e) => onError(e));
   };
+
+  // A filter is about the folder, not about the names already on screen: a session folder
+  // holds thousands of files, shown 500 at a time. While a filter is typed, the rest is read.
+  const filtering = filter.trim() !== "";
+  const listedPath = listing?.path ?? null;
+  const partial = listing !== null && listing.entries.length < Math.min(listing.total, SEARCH_MAX);
+  useEffect(() => {
+    if (!filtering || !partial || dir === null || !listing) return;
+    const controller = new AbortController();
+    (async () => {
+      let entries = listing.entries;
+      while (entries.length < Math.min(listing.total, SEARCH_MAX)) {
+        const next = await api.list(dir, entries.length, SEARCH_PAGE, controller.signal);
+        if (next.entries.length === 0) break; // the folder shrank meanwhile
+        entries = [...entries, ...next.entries];
+      }
+      if (!controller.signal.aborted) setListing((l) => (l && l.path === listing.path ? { ...l, entries } : l));
+    })().catch((e) => !isAbort(e) && setFailure(describeError(e)));
+    return () => controller.abort();
+    // the names already read are not a reason to start again
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filtering, partial, dir, listedPath]);
 
   const said = dir === null ? rootsFailure : (failure ?? (listing ? null : rootsFailure));
   const trouble = said && (
@@ -202,10 +227,18 @@ export function FileBrowser({ current, onOpen, onError, onDirectory, onPicks, pi
           ),
         )}
         {loading && shown.length === 0 && <div className="hint">Chargement…</div>}
-        {!loading && shown.length === 0 && (
+        {needle && partial && !failure && (
+          <div className="hint" data-testid="browser-searching">
+            Recherche dans les {Math.min(listing.total, SEARCH_MAX).toLocaleString("fr-FR")} noms du dossier…
+          </div>
+        )}
+        {!loading && shown.length === 0 && !(needle && partial) && (
           <div className="hint">{needle ? `Aucun nom ne contient « ${filter.trim()} ».` : "Ce dossier est vide."}</div>
         )}
-        {listing.entries.length < listing.total && (
+        {needle && !partial && listing.total > SEARCH_MAX && (
+          <div className="hint warn">Seuls les {SEARCH_MAX.toLocaleString("fr-FR")} premiers noms sont cherchés.</div>
+        )}
+        {!needle && listing.entries.length < listing.total && (
           <button className="row more" onClick={more}>
             Afficher la suite ({listing.total - listing.entries.length} restants)
           </button>

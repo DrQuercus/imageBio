@@ -61,6 +61,8 @@ export function LiveView({ dir, onViewer, onSettings }: Props) {
   const [error, setError] = useState<Problem | null>(null);
   /** The server did not answer the last turn: said in the status bar, and asked again. */
   const [lost, setLost] = useState(false);
+  /** Counts the times the server answered again after a silence. */
+  const [recovered, setRecovered] = useState(0);
   const [retries, setRetries] = useState(0);
   const [browsed, setBrowsed] = useState<string | null>(null);
   const [newestFirst, setNewestFirst] = useState(true);
@@ -115,11 +117,21 @@ export function LiveView({ dir, onViewer, onSettings }: Props) {
     let known: ItemMap = new Map();
     let historyAt = -1;
     let failures = 0;
+    let running = false;
+    /** What this loop last said went wrong: taken back as soon as a turn goes well. */
+    let said: Problem | null = null;
     const turn = async () => {
+      running = true;
       try {
         const s = await api.live.summary(watchId, controller.signal);
         receivedAt.current = performance.now();
         setSummary(s);
+        // stopped, or started again, from another tab: the list and the status bar follow
+        setWatch((w) => {
+          if (!w || w.id !== s.watch.id || w.active === s.watch.active) return w;
+          refreshWatches();
+          return s.watch;
+        });
         while (s.seq > since) {
           const page = await api.live.items(watchId, since, PAGE, controller.signal, categories);
           known = mergeItems(known, page.items);
@@ -131,8 +143,14 @@ export function LiveView({ dir, onViewer, onSettings }: Props) {
           historyAt = s.seq;
           setHistory(await api.live.history(watchId, 60, controller.signal));
         }
+        if (failures > 0) setRecovered((n) => n + 1);
         failures = 0;
         setLost(false);
+        if (said) {
+          const mine = said;
+          said = null;
+          setError((shown) => (shown === mine ? null : shown)); // not a message of something else
+        }
       } catch (e) {
         if (isAbort(e)) return;
         if (isUnreachable(e)) {
@@ -151,14 +169,33 @@ export function LiveView({ dir, onViewer, onSettings }: Props) {
             refreshWatches();
           }
           return;
-        } else onError(e);
+        } else {
+          // the server answered that it could not, this time: said, and taken back when it can
+          said = describeError(e);
+          setError(said);
+        }
+      } finally {
+        running = false;
       }
       if (!controller.signal.aborted) timer = window.setTimeout(turn, nextPollDelay(failures));
     };
+    // The network is back, or the tab is looked at again: a loop that was waiting longer and
+    // longer for a server that did not answer asks at once.
+    const hurry = () => {
+      if (running || failures === 0 || controller.signal.aborted || document.visibilityState === "hidden") return;
+      window.clearTimeout(timer);
+      void turn();
+    };
+    window.addEventListener("online", hurry);
+    window.addEventListener("focus", hurry);
+    document.addEventListener("visibilitychange", hurry);
     void turn();
     return () => {
       controller.abort();
       window.clearTimeout(timer);
+      window.removeEventListener("online", hurry);
+      window.removeEventListener("focus", hurry);
+      document.removeEventListener("visibilitychange", hurry);
       setLost(false);
     };
   }, [watchId, categories, onError, refreshWatches]);
@@ -177,7 +214,11 @@ export function LiveView({ dir, onViewer, onSettings }: Props) {
     [ordered, filter, sortKey, newestFirst, reference, calibrated, rules],
   );
   const open = (path: string | null) => {
-    window.location.hash = formatLiveLink(path);
+    const link = formatLiveLink(path);
+    // The folder the address already names: no change of address, so nothing would happen;
+    // yet its watch may be gone (forgotten from another tab), and this is how one asks again.
+    if (window.location.hash === link) retry();
+    else window.location.hash = link;
   };
   const stop = (w: LiveWatch) => {
     api.live
@@ -296,7 +337,7 @@ export function LiveView({ dir, onViewer, onSettings }: Props) {
             ) : view === "stats" ? (
               <StatsView items={shown} rules={rules} reference={reference} />
             ) : (
-              <ImageGrid items={shown} tile={tile} reference={reference} calibrated={calibrated} mfp={mfp} rules={rules} onOpen={onViewer} />
+              <ImageGrid items={shown} tile={tile} reference={reference} calibrated={calibrated} mfp={mfp} rules={rules} onOpen={onViewer} epoch={recovered} />
             )}
           </>
         ) : (

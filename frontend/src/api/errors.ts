@@ -61,6 +61,13 @@ export function describeError(error: unknown): Problem {
   if (error instanceof ApiError) {
     const { status, code, message } = error;
     if (status === 401) return { text: PLAIN.authentication_required!, retry: false, reload: true };
+    if (code === "unexpected_answer") {
+      return {
+        text: "La réponse ne vient pas d'imageBio mais d'une autre page (connexion, maintenance, portail du réseau). Rechargez la page pour vous reconnecter.",
+        retry: false,
+        reload: true,
+      };
+    }
     if (status === 502 || status === 503 || status === 504) {
       return { text: "Le serveur est momentanément indisponible (redémarrage ou surcharge). Réessayez dans un instant.", retry: true, reload: false };
     }

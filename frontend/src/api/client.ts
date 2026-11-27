@@ -71,7 +71,13 @@ type Method = "GET" | "POST" | "PUT" | "DELETE";
 async function request(url: string, signal?: AbortSignal, method: Method = "GET", body?: unknown): Promise<Response> {
   const headers: Record<string, string> = { Accept: "application/json, application/octet-stream" };
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  const response = await fetch(url, { method, signal, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  // The API never redirects. A redirection is the proxy sending the request somewhere else: to
+  // the sign-in page, once the session is over. Followed, it would end as an error of the
+  // network (another site) or as a page of HTML: it is not followed, and said for what it is.
+  const response = await fetch(url, { method, signal, headers, redirect: "manual", body: body === undefined ? undefined : JSON.stringify(body) });
+  if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
+    throw new ApiError(401, "authentication_required", "authentication required");
+  }
   if (response.ok) return response;
   let code = "http_error";
   let message = `HTTP ${response.status}`;
@@ -89,7 +95,15 @@ async function request(url: string, signal?: AbortSignal, method: Method = "GET"
 }
 
 async function getJson<T>(url: string, signal?: AbortSignal, method: Method = "GET", body?: unknown): Promise<T> {
-  return (await (await request(url, signal, method, body)).json()) as T;
+  const response = await request(url, signal, method, body);
+  try {
+    return (await response.json()) as T;
+  } catch (e) {
+    if (signal?.aborted || isAbort(e)) throw new DOMException("The request was cancelled", "AbortError");
+    // "200 OK" with something that is not JSON: a page of the proxy (sign-in, maintenance), a
+    // captive portal. What the parser says of it ("Unexpected token '<'") is not for a user.
+    throw new ApiError(response.status, "unexpected_answer", "the answer is not the application's");
+  }
 }
 
 const ARRAYS: Record<Dtype, { new (buffer: ArrayBuffer): PlaneArray; BYTES_PER_ELEMENT: number }> = {

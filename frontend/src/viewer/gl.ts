@@ -99,6 +99,7 @@ export class Renderer {
   private readonly uniforms: Record<string, WebGLUniformLocation | null> = {};
   private readonly lut: WebGLTexture;
   private readonly vao: WebGLVertexArrayObject;
+  private readonly quad: WebGLBuffer;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     const gl = canvas.getContext("webgl2", { antialias: false, alpha: false, preserveDrawingBuffer: true });
@@ -113,6 +114,7 @@ export class Renderer {
     const buffer = gl.createBuffer();
     if (!vao || !buffer) throw new WebGLUnavailable("WebGL2: allocation impossible");
     this.vao = vao;
+    this.quad = buffer;
     gl.bindVertexArray(vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
@@ -239,7 +241,18 @@ export class Renderer {
     return [out[0] ?? 0, out[1] ?? 0, out[2] ?? 0, out[3] ?? 0];
   }
 
+  /** Free what this renderer made on the graphics card, and give the context back once the
+   *  canvas has left the page (a browser keeps only so many). Not before: the canvas may be
+   *  given to another renderer at once (React, in development, runs the effect that makes the
+   *  renderer twice on the same element: losing its context left the viewer black for good). */
   dispose(): void {
-    this.gl.getExtension("WEBGL_lose_context")?.loseContext();
+    const { gl, canvas } = this;
+    gl.deleteProgram(this.program);
+    gl.deleteVertexArray(this.vao);
+    gl.deleteBuffer(this.quad);
+    gl.deleteTexture(this.lut);
+    window.setTimeout(() => {
+      if (!canvas.isConnected) gl.getExtension("WEBGL_lose_context")?.loseContext();
+    }, 0);
   }
 }

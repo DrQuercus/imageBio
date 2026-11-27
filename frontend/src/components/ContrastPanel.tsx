@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { PlaneStats } from "../api/types";
 import type { DisplaySettings } from "../state/url";
 import { LUT_LABELS } from "../viewer/luts";
@@ -22,6 +22,36 @@ export function formatValue(v: number): string {
   const a = Math.abs(v);
   if (a !== 0 && (a >= 1e6 || a < 1e-3)) return v.toExponential(3);
   return Number.isInteger(v) ? String(v) : String(Number(v.toPrecision(6)));
+}
+
+interface ValueProps {
+  value: number;
+  onCommit: (value: number) => void;
+  label: string;
+  testid: string;
+}
+
+/** A bound of the contrast window typed freely: any number, negative ones and a decimal comma
+ *  included, applied on Enter or when the field is left. Applied at each key, "250" went
+ *  through 2 and 25 on its way, each clamped against the other bound: the field could not be
+ *  typed in. Escape gives the value back. */
+function ValueField({ value, onCommit, label, testid }: ValueProps) {
+  const [draft, setDraft] = useState<string | null>(null); // null: not being typed in
+  const commit = () => {
+    if (draft === null) return;
+    const text = draft.trim().replace(",", ".");
+    const typed = Number(text);
+    setDraft(null);
+    if (text !== "" && Number.isFinite(typed)) onCommit(typed);
+  };
+  return (
+    <input inputMode="decimal" value={draft ?? formatValue(value)} aria-label={label} data-testid={testid}
+      onChange={(e) => setDraft(e.target.value)} onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") commit();
+        else if (e.key === "Escape") setDraft(null);
+      }} />
+  );
 }
 
 /** Contrast window, gamma, colour table and the histogram of the plane. Everything here is
@@ -69,6 +99,10 @@ export function ContrastPanel({ stats, display, rgb, customLut, onChange, onLutF
 
   const setMin = (v: number) => onChange({ min: Math.min(v, display.max - span / STEPS), auto: false });
   const setMax = (v: number) => onChange({ max: Math.max(v, display.min + span / STEPS), auto: false });
+  // A bound that is typed is what was asked for: the other one gives way when it must (white
+  // typed under black takes black with it), where a slider stops at the other.
+  const typeMin = (v: number) => onChange({ min: v, max: Math.max(display.max, v + span / STEPS), auto: false });
+  const typeMax = (v: number) => onChange({ max: v, min: Math.min(display.min, v - span / STEPS), auto: false });
 
   return (
     <Panel id="contrast" title="Contraste" summary={display.auto ? "automatique" : `${formatValue(display.min)} – ${formatValue(display.max)}`}>
@@ -97,10 +131,8 @@ export function ContrastPanel({ stats, display, rgb, customLut, onChange, onLutF
           onChange={(e) => setMax(fromSlider(Number(e.target.value)))} />
       </label>
       <div className="pair">
-        <input type="number" step="any" value={formatValue(display.min)} aria-label="Valeur du noir" data-testid="min-input"
-          onChange={(e) => Number.isFinite(e.target.valueAsNumber) && setMin(e.target.valueAsNumber)} />
-        <input type="number" step="any" value={formatValue(display.max)} aria-label="Valeur du blanc" data-testid="max-input"
-          onChange={(e) => Number.isFinite(e.target.valueAsNumber) && setMax(e.target.valueAsNumber)} />
+        <ValueField value={display.min} onCommit={typeMin} label="Valeur du noir" testid="min-input" />
+        <ValueField value={display.max} onCommit={typeMax} label="Valeur du blanc" testid="max-input" />
       </div>
       <label className="slider">
         <span>Gamma {display.gamma.toFixed(2)}</span>

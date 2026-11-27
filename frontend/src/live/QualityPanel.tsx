@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { api } from "../api/client";
 import type { QualityRules } from "../api/types";
 import { parseThreshold } from "./store";
 import { Panel } from "../components/Panel";
+import { useDrafts } from "./drafts";
 
 interface Props {
   watchId: number;
@@ -29,18 +30,15 @@ const draftsOf = (rules: QualityRules): Drafts =>
 /** The thresholds an image must pass to be accepted. They are kept by the server with the
  *  session; the judgement is made here, on the measurements each tile already has. */
 export function QualityPanel({ watchId, rules, mfp, onError }: Props) {
-  const [drafts, setDrafts] = useState<Drafts>(draftsOf(rules));
+  // the fields follow what the server holds, except those being typed in (see drafts.ts)
+  const { drafts, edit, sent } = useDrafts<keyof Drafts>(draftsOf(rules), watchId);
   const [saved, setSaved] = useState(false);
-  const key = JSON.stringify(rules);
-  // the fields follow what the server holds, not every summary that arrives
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => setDrafts(draftsOf(rules)), [watchId, key]);
-
   const parsed = FIELDS.map((f) => parseThreshold(drafts[f.key], f.min, f.max));
   const valid = parsed.every((v) => v !== undefined);
   const save = () => {
     if (!valid) return;
     const next = Object.fromEntries(FIELDS.map((f, k) => [f.key, parsed[k] ?? null])) as unknown as QualityRules;
+    sent();
     api.live
       .setQuality(watchId, next)
       .then(() => setSaved(true))
@@ -55,7 +53,7 @@ export function QualityPanel({ watchId, rules, mfp, onError }: Props) {
         <label key={f.key} className={`threshold${parsed[k] === undefined ? " invalid" : ""}`} title={f.title}>
           <span>{f.label}</span>
           <input inputMode="decimal" value={drafts[f.key]} placeholder="—" aria-label={`${f.label} ${f.unit}`} data-testid={f.testid}
-            onChange={(e) => { setSaved(false); setDrafts((d) => ({ ...d, [f.key]: e.target.value })); }} />
+            onChange={(e) => { setSaved(false); edit(f.key, e.target.value); }} />
           <span>{f.key === "ice_max" && mfp && typeof ice === "number" ? `≈ ${Math.round(ice * mfp)} nm` : f.unit}</span>
         </label>
       ))}

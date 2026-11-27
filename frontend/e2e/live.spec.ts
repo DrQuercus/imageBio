@@ -281,10 +281,19 @@ test("images are measured: ice against the session, and a mark on crystalline ic
   await page.getByTestId("map-toggle").click();
   const count = Number(await page.getByTestId("stage-map").getAttribute("data-points"));
   expect(count).toBeGreaterThan(100);
-  await expect(page.getByTestId("stage-point")).toHaveCount(count);
-  await expect(page.locator('[data-testid="stage-point"][data-verdict="rejected"]')).toHaveCount(1);
-  const places = await page.getByTestId("stage-point").evaluateAll((points) => points.map((p) => `${p.getAttribute("cx")},${p.getAttribute("cy")}`));
-  expect(new Set(places).size).toBeGreaterThan(50); // spread over the grid, not piled up
+  await expect(page.getByTestId("stage-map")).toHaveAttribute("data-rejected", "1");
+  type Point = { x: number; y: number; name: string; verdict: string };
+  const drawn = await page.evaluate(() => (window as unknown as { __imagebioStage: () => Point[] }).__imagebioStage());
+  expect(drawn).toHaveLength(count);
+  expect(new Set(drawn.map((p) => `${Math.round(p.x)},${Math.round(p.y)}`)).size).toBeGreaterThan(50); // spread over the grid, not piled up
+  // the point of the rejected image says which it is and why, and opens it
+  const rejected = drawn.find((p) => p.verdict === "rejected")!;
+  const map = (await page.getByTestId("stage-map").boundingBox())!;
+  await page.mouse.move(map.x + rejected.x, map.y + rejected.y);
+  await expect(page.getByTestId("stage-tip")).toContainText(rejected.name);
+  await expect(page.getByTestId("stage-tip")).toContainText("anneau de glace");
+  await page.mouse.move(map.x + 3, map.y + 3);
+  await expect(page.getByTestId("stage-tip")).toHaveCount(0);
   await page.getByTestId("map-toggle").click();
   await page.getByTestId("quality-ring").fill("0.5"); // not a ratio one can ask for
   await expect(page.getByTestId("quality-save")).toBeDisabled();

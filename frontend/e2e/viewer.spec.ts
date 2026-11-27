@@ -84,7 +84,9 @@ test("a copied link reproduces the same view", async ({ page, context }) => {
   await page.mouse.wheel(0, -600);
   await page.getByTestId("lut").selectOption("ice");
   await page.getByTestId("min-input").fill("120");
+  await page.getByTestId("min-input").press("Enter");
   await page.getByTestId("max-input").fill("210");
+  await page.getByTestId("max-input").press("Enter");
   await page.getByTestId("gamma-slider").fill("140");
   await page.waitForTimeout(700);
   const url = page.url();

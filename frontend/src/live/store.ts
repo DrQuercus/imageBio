@@ -439,6 +439,34 @@ export function fitStage(points: StagePoint[], width: number, height: number, pa
   return { xy: points.map((p) => [left + (p.x - x0) * scale, top + (y1 - p.y) * scale]), scale };
 }
 
+/** The point of `xy` nearest to (x, y) and no farther than `radius` pixels; -1: none. Of
+ *  points at the same distance (images taken at the same place), the one drawn over the
+ *  others: the highest `rank`, then the latest. */
+export function nearestPoint(
+  xy: readonly (readonly [number, number])[],
+  x: number,
+  y: number,
+  radius: number,
+  rank: (index: number) => number = () => 0,
+): number {
+  let best = -1;
+  let least = radius * radius;
+  let top = -Infinity;
+  for (let k = 0; k < xy.length; k++) {
+    const dx = xy[k]![0] - x;
+    const dy = xy[k]![1] - y;
+    const d = dx * dx + dy * dy;
+    if (d > least) continue;
+    const r = rank(k);
+    if (d < least || r >= top) {
+      least = d;
+      top = r;
+      best = k;
+    }
+  }
+  return best;
+}
+
 /** What the grid can show: the acquisitions, or the overview images EPU takes on the way. */
 export const CATEGORY_VIEWS = [
   { key: "data", label: "Acquisitions", categories: "data,image" },

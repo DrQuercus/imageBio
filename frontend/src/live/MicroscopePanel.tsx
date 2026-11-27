@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { api } from "../api/client";
 import type { MicroscopeSource, MicroscopeState } from "../api/types";
 import { parseThreshold } from "./store";
 import { Panel } from "../components/Panel";
+import { useDrafts } from "./drafts";
 
 interface Props {
   watchId: number;
@@ -34,19 +35,15 @@ const draftsOf = (m: MicroscopeState): Record<Key, string> => ({
  *  acquisition file gives comes first; empty fields take the value of the data root or of the
  *  server. Changing a value measures again the images that used another one. */
 export function MicroscopePanel({ watchId, microscope, onError }: Props) {
-  const [drafts, setDrafts] = useState(draftsOf(microscope));
+  // the fields follow what the server holds, except those being typed in (see drafts.ts)
+  const { drafts, edit, sent } = useDrafts<Key>(draftsOf(microscope), watchId);
   const [note, setNote] = useState<string | null>(null);
-  const ownKey = JSON.stringify(microscope.own);
-  useEffect(() => {
-    setDrafts(draftsOf(microscope));
-    // the fields follow what the server holds, not every summary that arrives
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [watchId, ownKey]);
 
   const parsed = Object.fromEntries(FIELDS.map((f) => [f.key, parseThreshold(drafts[f.key], f.min, f.max)])) as Record<Key, number | null | undefined>;
   const valid = FIELDS.every((f) => parsed[f.key] !== undefined);
   const save = () => {
     if (!valid) return;
+    sent();
     api.live
       .setMicroscope(watchId, parsed.kv ?? null, parsed.cs_mm ?? null, parsed.amplitude ?? null)
       .then((m) => setNote(m.remeasure ? `enregistré ; ${m.remeasure} image(s) mesurée(s) à nouveau` : "enregistré"))
@@ -59,7 +56,7 @@ export function MicroscopePanel({ watchId, microscope, onError }: Props) {
         <label key={f.key} className={`threshold${parsed[f.key] === undefined ? " invalid" : ""}`} title={`En vigueur : ${microscope[f.key].value} ${f.unit} (${SOURCES[microscope[f.key].source]})`}>
           <span>{f.label}</span>
           <input inputMode="decimal" value={drafts[f.key]} placeholder={String(microscope[f.key].value)} aria-label={`${f.label}${f.unit ? ` (${f.unit})` : ""}`} data-testid={f.testid}
-            onChange={(e) => { setNote(null); setDrafts((d) => ({ ...d, [f.key]: e.target.value })); }} />
+            onChange={(e) => { setNote(null); edit(f.key, e.target.value); }} />
           <span>{f.unit}</span>
         </label>
       ))}

@@ -103,6 +103,15 @@ export function App({ onLive, onSettings }: { onLive: () => void; onSettings: ()
     setError(null);
     setRetries((n) => n + 1);
   }, []);
+  /** Pixels could not be fetched. The player waits for each plane to be on screen before it
+   *  asks for the next: one that does not come would leave it "playing" on a still image. */
+  const onPlaneError = useCallback(
+    (e: unknown) => {
+      setPlaying(false);
+      onError(e);
+    },
+    [onError],
+  );
 
   // Pixel size in effect: the one typed by the user, which replaces the file's (a header can be
   // wrong), else the file's. Filters and the frame average are kept from one file to the next;
@@ -159,6 +168,10 @@ export function App({ onLive, onSettings }: { onLive: () => void; onSettings: ()
     setPlaying(false);
     if (!keep) setUserApix(null);
     setError(null);
+    // The same file, clicked again: nothing changes that would ask for it, yet its opening may
+    // have failed (the click is then the natural way to try again), or the file may have been
+    // rewritten since. Asked again.
+    if (next === pathRef.current) setRetries((n) => n + 1);
   }, []);
 
   useEffect(() => {
@@ -317,6 +330,9 @@ export function App({ onLive, onSettings }: { onLive: () => void; onSettings: ()
   const changeDisplay = useCallback(
     (patch: Partial<DisplaySettings>) => {
       if (patch.lut) setCustomLut(null);
+      // "Auto" with no statistics to take the window from: their request failed and its
+      // message was closed. Asking for the window is asking for them again.
+      if (patch.auto && !stats && pathRef.current) setRetries((n) => n + 1);
       setDisplay((d) => {
         const next = { ...d, ...patch };
         return patch.auto && stats ? { ...next, min: stats.auto[0], max: stats.auto[1] } : next;
@@ -523,7 +539,7 @@ export function App({ onLive, onSettings }: { onLive: () => void; onSettings: ()
               picks={overlay}
               onHover={setHover}
               onShown={onShown}
-              onError={onError}
+              onError={onPlaneError}
               onLevel={setLevel}
               holdDetail={adjusting}
               circle={circleOn && apix ? circle / apix : null}

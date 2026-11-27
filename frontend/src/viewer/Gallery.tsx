@@ -4,10 +4,18 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/client";
 import type { ClassInfo, ReaderOptions } from "../api/types";
+import { Thumb } from "../components/Thumb";
 import { gridLayout, tilePosition } from "../live/store";
 import { classLabel, type GalleryAxis, galleryOrder, type GallerySort } from "./gallery";
 
 const GAP = 6;
+
+/** The size of the small pictures asked of the server for tiles of `tile` pixels: one of two,
+ *  scaled by the browser. Asking for the exact size made every step of the size slider ask
+ *  for every picture again (some 350 requests for 20 steps on 30 frames). */
+export function thumbSize(tile: number): number {
+  return tile <= 128 ? 128 : 256;
+}
 
 interface TileProps {
   src: string;
@@ -21,12 +29,11 @@ interface TileProps {
 }
 
 const Tile = memo(function Tile({ src, plane, label, top, left, size, current, onOpen }: TileProps) {
-  const [failed, setFailed] = useState(false);
   // positions are set through the style object (CSSOM), which the page's CSP allows
   return (
     <button className={`gallery-tile${current ? " current" : ""}`} style={{ top, left, width: size, height: size }}
       data-testid="gallery-tile" data-plane={plane} title={`Plan ${plane + 1}${label ? ` · ${label}` : ""}`} onClick={() => onOpen(plane)}>
-      {failed ? <span className="tile-wait">aperçu indisponible</span> : <img src={src} alt="" loading="lazy" draggable={false} onError={() => setFailed(true)} />}
+      <Thumb src={src} />
       <span className="gallery-label">
         {plane + 1}
         {label ? ` · ${label}` : ""}
@@ -80,7 +87,7 @@ export function Gallery({ path, options, axis, count, current, classes, sort, ti
     if (plane === undefined) continue;
     const { top, left } = tilePosition(position, layout.columns, tile, GAP);
     tiles.push(
-      <Tile key={`${optionsKey}|${plane}`} src={api.thumbUrl(path, { [axis]: plane }, tile, options)} plane={plane}
+      <Tile key={`${optionsKey}|${plane}`} src={api.thumbUrl(path, { [axis]: plane }, thumbSize(tile), options)} plane={plane}
         label={classLabel(byIndex.get(plane))} top={top} left={left} size={tile} current={plane === current} onOpen={onOpen} />,
     );
   }

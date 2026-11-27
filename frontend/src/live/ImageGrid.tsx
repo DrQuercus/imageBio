@@ -3,6 +3,7 @@
 
 import { memo, useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
+import { Thumb } from "../components/Thumb";
 import type { LiveItem, QualityRules } from "../api/types";
 import { FLAG_LABELS, gridLayout, iceLabel, imageFlags, itemDetails, itemTime, metricsLines, rejections, tilePosition, verdict } from "./store";
 
@@ -23,10 +24,11 @@ interface TileProps {
   mfp: number | null;
   rules: QualityRules;
   onOpen: (path: string) => void;
+  /** Changes when the server answers again after a silence. */
+  epoch: number;
 }
 
-const Tile = memo(function Tile({ item, top, left, size, reference, calibrated, mfp, rules, onOpen }: TileProps) {
-  const [failed, setFailed] = useState(false);
+const Tile = memo(function Tile({ item, top, left, size, reference, calibrated, mfp, rules, onOpen, epoch }: TileProps) {
   const incoming = item.state !== "complete";
   const details = itemDetails(item);
   const flags = incoming ? [] : imageFlags(item, reference, calibrated);
@@ -49,10 +51,8 @@ const Tile = memo(function Tile({ item, top, left, size, reference, calibrated, 
     >
       {incoming ? (
         <span className="tile-wait">{item.note ?? "en cours d'écriture"}</span>
-      ) : failed ? (
-        <span className="tile-wait">aperçu indisponible</span>
       ) : (
-        <img src={api.live.thumbUrl(item.path)} alt="" loading="lazy" draggable={false} onError={() => setFailed(true)} />
+        <Thumb src={api.live.thumbUrl(item.path)} epoch={epoch} />
       )}
       <span className="tile-info">
         <span className="tile-name">{item.name}</span>
@@ -86,9 +86,12 @@ interface Props {
   mfp: number | null;
   rules: QualityRules;
   onOpen: (path: string) => void;
+  /** Changes when the server answers again after a silence: small pictures that had failed
+   *  meanwhile are asked for again. */
+  epoch?: number;
 }
 
-export function ImageGrid({ items, tile, reference, calibrated, mfp, rules, onOpen }: Props) {
+export function ImageGrid({ items, tile, reference, calibrated, mfp, rules, onOpen, epoch = 0 }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState({ width: 0, height: 0 });
   const [scrollTop, setScrollTop] = useState(0);
@@ -116,7 +119,7 @@ export function ImageGrid({ items, tile, reference, calibrated, mfp, rules, onOp
     const item = items[position];
     if (!item) continue;
     const { top, left } = tilePosition(position, layout.columns, tile, GAP);
-    tiles.push(<Tile key={item.id} item={item} top={top} left={left} size={tile} reference={reference} calibrated={calibrated} mfp={mfp} rules={rules} onOpen={onOpen} />);
+    tiles.push(<Tile key={item.id} item={item} top={top} left={left} size={tile} reference={reference} calibrated={calibrated} mfp={mfp} rules={rules} onOpen={onOpen} epoch={epoch} />);
   }
 
   return (
