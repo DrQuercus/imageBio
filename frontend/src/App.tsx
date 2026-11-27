@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, isAbort } from "./api/client";
+import { describeError, type Problem } from "./api/errors";
+import { copyText } from "./clipboard";
 import type { ClassInfo, DatasetInfoResponse, Me, PicksResponse, PlaneIndex, PlaneStats, ReaderOptions } from "./api/types";
 import { ContrastPanel } from "./components/ContrastPanel";
 import { CryoPanel } from "./components/CryoPanel";
+import { ErrorBanner } from "./components/ErrorBanner";
 import { FileBrowser } from "./components/FileBrowser";
+import { Help } from "./components/Help";
 import { InfoPanel, StackControls, StatusBar } from "./components/Panels";
 import { MeasurePanel } from "./components/MeasurePanel";
 import { ScalePanel } from "./components/ScalePanel";
@@ -19,8 +23,6 @@ import { type HoverInfo, type Ruler, rulerLabel, type Tool, ViewerCanvas } from 
 import { baseBin, clamp, clampIndex, MAX_ZOOM, MIN_ZOOM, type View } from "./viewer/view";
 
 const DEFAULT_DISPLAY: DisplaySettings = { min: 0, max: 1, gamma: 1, invert: false, lut: "grays", auto: true };
-
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** The description of a file, with the path and the reader options it was asked for. */
 interface Loaded {
@@ -48,7 +50,14 @@ export function App({ onLive, onSettings }: { onLive: () => void; onSettings: ()
   const [tool, setTool] = useState<Tool>("pan");
   const [ruler, setRuler] = useState<Ruler | null>(null);
   const [hover, setHover] = useState<HoverInfo | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Problem | null>(null);
+  /** Counts the times the user asked to try again: what failed is asked once more. */
+  const [retries, setRetries] = useState(0);
+  /** Pixels are being fetched for the image on screen. */
+  const [fetching, setFetching] = useState(false);
+  /** A canvas whose drawing surface was taken back is replaced by a new one. */
+  const [surface, setSurface] = useState(0);
+  const [help, setHelp] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [fps, setFps] = useState(8);
   const [level, setLevel] = useState(1);
@@ -89,7 +98,11 @@ export function App({ onLive, onSettings }: { onLive: () => void; onSettings: ()
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [requestedIndex.t, requestedIndex.c, requestedIndex.z, shape?.t, shape?.c, shape?.z],
   );
-  const onError = useCallback((m: string) => setError(m), []);
+  const onError = useCallback((e: unknown) => setError(describeError(e)), []);
+  const retry = useCallback(() => {
+    setError(null);
+    setRetries((n) => n + 1);
+  }, []);
 
   // Pixel size in effect: the one typed by the user, which replaces the file's (a header can be
   // wrong), else the file's. Filters and the frame average are kept from one file to the next;
@@ -108,8 +121,8 @@ export function App({ onLive, onSettings }: { onLive: () => void; onSettings: ()
   const changeCryo = useCallback((patch: Partial<CryoSettings>) => setCryo((c) => ({ ...c, ...patch })), []);
 
   useEffect(() => {
-    api.me().then(setMe).catch((e) => setError(message(e)));
-  }, []);
+    api.me().then(setMe).catch(onError);
+  }, [onError, retries]);
 
   // ── opening a file ─────────────────────────────────────────────────────────
   // Set when the next file to arrive must be fitted to the window. The view cannot simply be
@@ -122,6 +135,9 @@ export function App({ onLive, onSettings }: { onLive: () => void; onSettings: ()
   shownShape.current = loaded?.response.info.shape;
   const shownApix = useRef<number | null>(null);
   shownApix.current = loaded?.response.info.calibration.x.angstrom ?? null;
+  /** The file on screen, its version and the options it was read with. */
+  const shownFile = useRef("");
+  shownFile.current = loaded ? `${loaded.response.path}|${loaded.response.file.etag}|${JSON.stringify(loaded.options)}` : "";
   /** Whether the coordinate file in use names micrographs (it then applies to other images). */
   const picksMany = useRef(false);
   const pathRef = useRef(path);
@@ -156,7 +172,13 @@ export function App({ onLive, onSettings }: { onLive: () => void; onSettings: ()
         const sameSize = before !== undefined && before.x === r.info.shape.x && before.y === r.info.shape.y;
         const sameApix = shownApix.current === (r.info.calibration.x.angstrom ?? null);
         setLoaded({ requested: path, options, response: r });
-        setStats(null);
+        // The statistics on screen are those of another file, or of this one read otherwise:
+        // gone until the new ones come. Asked again for the same file (the retry button), they
+        // stay: the request that brings the new ones does not depend on this answer, and may
+        // have come back first.
+        const same = shownFile.current === `${r.path}|${r.file.etag}|${JSON.stringify(options)}`;
+        if (!same) setStats(null);
+        setError(null); // what was said about the file before, or about a failed opening, is over
         if (fitOnLoad.current === true || (fitOnLoad.current === "same-size" && !sameSize)) setView(null);
         // a typed pixel size follows to the next image of the folder only if it is of the same
         // kind (same size, same pixel size in its file): not to a thumbnail or a raw movie
@@ -164,10 +186,10 @@ export function App({ onLive, onSettings }: { onLive: () => void; onSettings: ()
         fitOnLoad.current = false;
         setIndex((i) => clampIndex(i, r.info.shape));
       })
-      .catch((e) => !isAbort(e) && setError(message(e)));
+      .catch((e) => !isAbort(e) && onError(e));
     return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path, optionsKey]);
+  }, [path, optionsKey, retries]);
 
   // a link pasted in the address bar of an open tab
   useEffect(() => {
@@ -188,6 +210,7 @@ export function App({ onLive, onSettings }: { onLive: () => void; onSettings: ()
       setGallery(link.gallery ?? false);
       setRuler(null);
       setPlaying(false);
+      setError(null);
     };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
@@ -237,10 +260,10 @@ export function App({ onLive, onSettings }: { onLive: () => void; onSettings: ()
         setStats(s);
         setDisplay((d) => (d.auto ? { ...d, min: s.auto[0], max: s.auto[1] } : d));
       })
-      .catch((e) => !isAbort(e) && setError(message(e)));
+      .catch((e) => !isAbort(e) && onError(e));
     return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shownPath, etag, shownOptionsKey, index.t, index.z, statsChannel, procKey, statsBin]);
+  }, [shownPath, etag, shownOptionsKey, index.t, index.z, statsChannel, procKey, statsBin, retries]);
 
   // ── particle coordinates of the image on screen ────────────────────────────
   const picksFile = cryoOn ? cryo.picks : null;
@@ -255,7 +278,7 @@ export function App({ onLive, onSettings }: { onLive: () => void; onSettings: ()
         picksMany.current = found.many;
         setPicks(found);
       })
-      .catch((e) => !isAbort(e) && setPicksError(message(e)));
+      .catch((e) => !isAbort(e) && setPicksError(describeError(e).text));
     return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shownPath, etag, shownOptionsKey, picksFile]);
@@ -280,9 +303,9 @@ export function App({ onLive, onSettings }: { onLive: () => void; onSettings: ()
         setClasses(r.classes);
         if (r.classes) setGallerySort("population"); // as RELION shows them
       })
-      .catch((e) => !isAbort(e) && setError(message(e)));
+      .catch((e) => !isAbort(e) && onError(e));
     return () => controller.abort();
-  }, [shownPath, etag, galleryOn]);
+  }, [shownPath, etag, galleryOn, onError]);
   const openPlane = useCallback(
     (plane: number) => {
       if (axis) setIndex((i) => ({ ...i, [axis]: plane }));
@@ -306,8 +329,8 @@ export function App({ onLive, onSettings }: { onLive: () => void; onSettings: ()
     file
       .arrayBuffer()
       .then((buffer) => setCustomLut(parseLutFile(buffer)))
-      .catch((e) => setError(message(e)));
-  }, []);
+      .catch(onError);
+  }, [onError]);
 
   const lut = useMemo<Lut>(() => customLut ?? (LUTS[display.lut] ?? LUTS.grays!)(), [customLut, display.lut]);
 
@@ -357,9 +380,11 @@ export function App({ onLive, onSettings }: { onLive: () => void; onSettings: ()
 
   const copyLink = () => {
     const link = window.location.origin + window.location.pathname + formatLink({ path: path ?? undefined, index, options, view: view ?? undefined, display, apix: userApix ?? undefined, cryo, gallery });
-    void navigator.clipboard?.writeText(link).then(() => {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
+    void copyText(link).then((done) => {
+      if (done) {
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 1500);
+      } else window.prompt("Le navigateur n'a pas laissé copier le lien. Copiez-le ici :", link);
     });
   };
 
@@ -389,6 +414,7 @@ export function App({ onLive, onSettings }: { onLive: () => void; onSettings: ()
         case "PageUp": if (range) return; e.preventDefault(); go(-1); break;
         case "g": case "G": setGallery((g) => !g); break;
         case "Escape": setTool("pan"); setRuler(null); break;
+        case "?": setHelp((h) => !h); break;
         case "f": case "F": case "0": setView(null); break;
         case "1": setView((v) => v && { ...v, zoom: 1 }); break;
         case "+": case "=": zoomBy(1.25); break;
@@ -420,17 +446,11 @@ export function App({ onLive, onSettings }: { onLive: () => void; onSettings: ()
           <div className="group">
             <button onClick={() => go(-1)} disabled={position === 0} title="Image précédente du dossier, réglages conservés (B, Page ↑)"
               aria-label="Image précédente" data-testid="file-prev">◀</button>
-            <span className="position" data-testid="file-position">{position + 1} / {folderFiles.length}</span>
+            <span className="position" data-testid="file-position" title={`Image ${position + 1} sur ${folderFiles.length} dans ce dossier`}>{position + 1} / {folderFiles.length}</span>
             <button onClick={() => go(1)} title="Image suivante du dossier, réglages conservés (N, Page ↓)"
               aria-label="Image suivante" data-testid="file-next">▶</button>
           </div>
         )}
-        <div className="group">
-          <button onClick={() => setView(null)} title="Ajuster à la fenêtre (F)" data-testid="fit">Ajuster</button>
-          <button onClick={() => setView((v) => v && { ...v, zoom: 1 })} title="1 pixel image = 1 pixel écran (1)" data-testid="one-to-one">1:1</button>
-          <button onClick={() => zoomBy(1.25)} title="Zoom avant (+)" aria-label="Zoom avant">+</button>
-          <button onClick={() => zoomBy(1 / 1.25)} title="Zoom arrière (-)" aria-label="Zoom arrière">−</button>
-        </div>
         {axis && info && (
           <div className="group">
             <button className={galleryOn ? "on" : ""} onClick={() => setGallery((g) => !g)} title="Tous les plans de la pile côte à côte (G)" data-testid="gallery-toggle">
@@ -456,14 +476,19 @@ export function App({ onLive, onSettings }: { onLive: () => void; onSettings: ()
               Ouvrir dans Fiji
             </a>
             {axis && stackBytes(info) <= MAX_EXPORT_BYTES && (
-              <a className="button" data-testid="fiji-stack" download title="Télécharger tous les plans du fichier, tels qu'ils sont enregistrés, en une pile ImageJ"
+              <a className="button" data-testid="fiji-stack" download title="Télécharger tous les plans du fichier, tels qu'ils sont enregistrés, en une pile ImageJ pour Fiji"
                 href={api.exportUrl(response.path, index, shownOptions, {}, "stack")}>
-                Pile
+                + pile
               </a>
             )}
           </div>
         )}
-        {path && <button onClick={copyLink} data-testid="copy-link">{copied ? "Lien copié" : "Copier le lien"}</button>}
+        {path && (
+          <button className="copy-link" onClick={copyLink} data-testid="copy-link" title="Copier l'adresse de cette vue (fichier, zoom, contraste, filtres) pour la donner à quelqu'un">
+            {copied ? "Lien copié" : "Copier le lien"}
+          </button>
+        )}
+        <button onClick={() => setHelp(true)} title="Raccourcis du clavier et de la souris (?)" aria-label="Aide" data-testid="help-open">?</button>
         {me && me.auth_mode !== "none" && <span className="user">{me.user}</span>}
       </header>
 
@@ -473,18 +498,14 @@ export function App({ onLive, onSettings }: { onLive: () => void; onSettings: ()
 
       <main className="center">
         <div className="stage">
-          {error && (
-            <div className="error" role="alert" data-testid="error">
-              <span>{error}</span>
-              <button onClick={() => setError(null)} aria-label="Fermer">×</button>
-            </div>
-          )}
+          <ErrorBanner problem={error} onClose={() => setError(null)} onRetry={retry} />
+          <div className={`busy-bar${fetching || (path !== null && !onScreen && !error) ? " on" : ""}`} data-testid="busy" aria-hidden="true" />
           {response && info && galleryOn && axis ? (
             <Gallery path={response.path} options={shownOptions} axis={axis} count={info.shape[axis]} current={index[axis]}
               classes={classes} sort={gallerySort} tile={galleryTile} onOpen={openPlane} />
           ) : response && info ? (
             <ViewerCanvas
-              key={`${response.path}|${etag}|${shownOptionsKey}`}
+              key={`${response.path}|${etag}|${shownOptionsKey}|${retries}|${surface}`}
               path={response.path}
               etag={etag}
               info={info}
@@ -507,10 +528,26 @@ export function App({ onLive, onSettings }: { onLive: () => void; onSettings: ()
               holdDetail={adjusting}
               circle={circleOn && apix ? circle / apix : null}
               onProfile={setProfile}
+              onBusy={setFetching}
+              onContextLost={() => setSurface((n) => n + 1)}
             />
           ) : (
             <div className="empty" data-testid="empty">
-              {path && !error ? "Ouverture…" : "Choisissez un fichier dans la liste de gauche."}
+              {path && !error ? (
+                "Ouverture…"
+              ) : (
+                <div className="welcome">
+                  <p className="lead">Choisissez un fichier dans la liste de gauche.</p>
+                  <p>
+                    MRC, TIFF, EER, PNG et JPEG s'ouvrent ici. <kbd>N</kbd> et <kbd>B</kbd> passent à l'image suivante et précédente du dossier,
+                    la molette zoome, <kbd>R</kbd> mesure, <kbd>P</kbd> montre le spectre de puissance.
+                  </p>
+                  <p>
+                    <button onClick={() => setHelp(true)}>Tous les raccourcis</button>{" "}
+                    <button onClick={onLive}>Suivre une collecte en direct</button>
+                  </p>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -539,7 +576,9 @@ export function App({ onLive, onSettings }: { onLive: () => void; onSettings: ()
         )}
       </aside>
 
-      <StatusBar hover={hover} zoom={view?.zoom ?? null} level={level} ruler={rulerText} />
+      <StatusBar hover={hover} zoom={response && info ? (view?.zoom ?? null) : null} level={level} ruler={rulerText}
+        onFit={() => setView(null)} onOneToOne={() => setView((v) => v && { ...v, zoom: 1 })} onZoom={zoomBy} />
+      {help && <Help onClose={() => setHelp(false)} />}
     </div>
   );
 }

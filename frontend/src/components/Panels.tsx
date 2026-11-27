@@ -118,12 +118,20 @@ export function InfoPanel({ response, stats }: InfoProps) {
 
 interface StatusProps {
   hover: HoverInfo | null;
+  /** Zoom of the image on screen; null: no image. */
   zoom: number | null;
   level: number;
   ruler: string | null;
+  onFit: () => void;
+  onOneToOne: () => void;
+  /** Multiply the zoom by this factor. */
+  onZoom: (factor: number) => void;
 }
 
-export function StatusBar({ hover, zoom, level, ruler }: StatusProps) {
+/** Under the image: what is under the cursor on the left; on the right the zoom, next to the
+ *  buttons that change it. */
+export function StatusBar({ hover, zoom, level, ruler, onFit, onOneToOne, onZoom }: StatusProps) {
+  const none = zoom === null;
   return (
     <footer className="status" data-testid="status">
       <span data-testid="hover-xy">{hover ? `x ${hover.x}  y ${hover.y}` : "x —  y —"}</span>
@@ -133,8 +141,14 @@ export function StatusBar({ hover, zoom, level, ruler }: StatusProps) {
       </span>
       {ruler && <span data-testid="ruler-length">{ruler}</span>}
       <span className="spacer" />
-      <span data-testid="level">{level > 1 ? `binning ${level}×` : "pleine résolution"}</span>
-      <span data-testid="zoom">{zoom ? `${(zoom * 100).toFixed(zoom < 0.1 ? 1 : 0)} %` : ""}</span>
+      <span data-testid="level">{zoom === null ? "" : level > 1 ? `binning ${level}×` : "pleine résolution"}</span>
+      <span className="zoom-controls">
+        <button onClick={onFit} disabled={none} title="Ajuster l'image à la fenêtre (F)" data-testid="fit">Ajuster</button>
+        <button onClick={onOneToOne} disabled={none} title="1 pixel de l'image = 1 pixel de l'écran (1)" data-testid="one-to-one">1:1</button>
+        <button onClick={() => onZoom(1 / 1.25)} disabled={none} title="Zoom arrière (−)" aria-label="Zoom arrière">−</button>
+        <span className="zoom-value" data-testid="zoom">{zoom ? `${(zoom * 100).toFixed(zoom < 0.1 ? 1 : 0)} %` : "—"}</span>
+        <button onClick={() => onZoom(1.25)} disabled={none} title="Zoom avant (+)" aria-label="Zoom avant">+</button>
+      </span>
     </footer>
   );
 }

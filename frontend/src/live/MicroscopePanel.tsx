@@ -2,11 +2,13 @@ import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import type { MicroscopeSource, MicroscopeState } from "../api/types";
 import { parseThreshold } from "./store";
+import { Panel } from "../components/Panel";
 
 interface Props {
   watchId: number;
   microscope: MicroscopeState;
-  onError: (message: string) => void;
+  /** Told what was thrown; the page says it to the user (api/errors.ts). */
+  onError: (error: unknown) => void;
 }
 
 const SOURCES: Record<MicroscopeSource, string> = {
@@ -48,12 +50,11 @@ export function MicroscopePanel({ watchId, microscope, onError }: Props) {
     api.live
       .setMicroscope(watchId, parsed.kv ?? null, parsed.cs_mm ?? null, parsed.amplitude ?? null)
       .then((m) => setNote(m.remeasure ? `enregistré ; ${m.remeasure} image(s) mesurée(s) à nouveau` : "enregistré"))
-      .catch((e) => onError(e instanceof Error ? e.message : String(e)));
+      .catch((e) => onError(e));
   };
 
   return (
-    <section className="panel" data-testid="microscope">
-      <div className="panel-title">Microscope</div>
+    <Panel id="microscope" title="Microscope" folded summary={`${microscope.kv.value} kV · Cs ${microscope.cs_mm.value} mm`}>
       {FIELDS.map((f) => (
         <label key={f.key} className={`threshold${parsed[f.key] === undefined ? " invalid" : ""}`} title={`En vigueur : ${microscope[f.key].value} ${f.unit} (${SOURCES[microscope[f.key].source]})`}>
           <span>{f.label}</span>
@@ -69,6 +70,6 @@ export function MicroscopePanel({ watchId, microscope, onError }: Props) {
       <div className="note" data-testid="microscope-source">
         {microscope.kv.value} kV ({SOURCES[microscope.kv.source]}). La tension lue dans les fichiers d'acquisition passe avant.
       </div>
-    </section>
+    </Panel>
   );
 }

@@ -513,3 +513,14 @@ export function historyBars(counts: [number, number][], bucket: number, maxBars:
   }
   return { start: first, values };
 }
+
+/** Interval between two turns of the page that follows a session, in ms. */
+export const POLL_MS = 3000;
+/** Longest wait between two tries while the server does not answer. */
+export const POLL_MAX_MS = 30_000;
+
+/** How long to wait before the next turn: the usual interval, doubled for each turn in a row
+ *  that got no answer (a server that restarts is not asked every three seconds by every page). */
+export function nextPollDelay(failures: number): number {
+  return Math.min(POLL_MAX_MS, POLL_MS * 2 ** Math.max(0, Math.min(failures, 16)));
+}

@@ -5,7 +5,9 @@
  *  every few seconds for what changed since the last change it knows. */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, isAbort } from "../api/client";
+import { api, ApiError, isAbort } from "../api/client";
+import { describeError, isUnreachable, type Problem } from "../api/errors";
+import { ErrorBanner } from "../components/ErrorBanner";
 import type { LiveHistory, LiveSummary, LiveWatch, Me } from "../api/types";
 import { FileBrowser } from "../components/FileBrowser";
 import { AlertsPanel } from "./AlertsPanel";
@@ -30,6 +32,7 @@ import {
   type ItemFilter,
   type ItemMap,
   mergeItems,
+  nextPollDelay,
   NO_RULES,
   orderItems,
   qualitySummary,
@@ -37,9 +40,7 @@ import {
   type SortKey,
 } from "./store";
 
-const POLL_MS = 3000;
 const PAGE = 2000;
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 interface Props {
   /** Directory designated by the address, or null when none is chosen yet. */
@@ -57,7 +58,10 @@ export function LiveView({ dir, onViewer, onSettings }: Props) {
   const receivedAt = useRef(0);
   const [items, setItems] = useState<ItemMap>(new Map());
   const [history, setHistory] = useState<LiveHistory | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Problem | null>(null);
+  /** The server did not answer the last turn: said in the status bar, and asked again. */
+  const [lost, setLost] = useState(false);
+  const [retries, setRetries] = useState(0);
   const [browsed, setBrowsed] = useState<string | null>(null);
   const [newestFirst, setNewestFirst] = useState(true);
   const [sortKey, setSortKey] = useState<SortKey>("time");
@@ -65,16 +69,20 @@ export function LiveView({ dir, onViewer, onSettings }: Props) {
   const [category, setCategory] = useState<CategoryView>("data");
   const [view, setView] = useState<"grid" | "map" | "stats">("grid");
   const [tile, setTile] = useState(180);
-  const onError = useCallback((m: string) => setError(m), []);
-
-  const refreshWatches = useCallback(() => {
-    api.live.watches().then(setWatches).catch((e) => setError(message(e)));
+  const onError = useCallback((e: unknown) => setError(describeError(e)), []);
+  const retry = useCallback(() => {
+    setError(null);
+    setRetries((n) => n + 1);
   }, []);
 
+  const refreshWatches = useCallback(() => {
+    api.live.watches().then(setWatches).catch(onError);
+  }, [onError]);
+
   useEffect(() => {
-    api.me().then(setMe).catch((e) => setError(message(e)));
+    api.me().then(setMe).catch(onError);
     refreshWatches();
-  }, [refreshWatches]);
+  }, [refreshWatches, onError, retries]);
 
   // ── the session of the address: watch it (again) ───────────────────────────
   useEffect(() => {
@@ -91,9 +99,9 @@ export function LiveView({ dir, onViewer, onSettings }: Props) {
         setError(null);
         refreshWatches();
       })
-      .catch((e) => !isAbort(e) && setError(message(e)));
+      .catch((e) => !isAbort(e) && onError(e));
     return () => controller.abort();
-  }, [dir, refreshWatches]);
+  }, [dir, refreshWatches, onError, retries]);
 
   // ── follow it: one loop, each turn asks for what changed since the last one ──
   const watchId = watch?.id ?? null;
@@ -106,6 +114,7 @@ export function LiveView({ dir, onViewer, onSettings }: Props) {
     let since = 0;
     let known: ItemMap = new Map();
     let historyAt = -1;
+    let failures = 0;
     const turn = async () => {
       try {
         const s = await api.live.summary(watchId, controller.signal);
@@ -122,18 +131,37 @@ export function LiveView({ dir, onViewer, onSettings }: Props) {
           historyAt = s.seq;
           setHistory(await api.live.history(watchId, 60, controller.signal));
         }
+        failures = 0;
+        setLost(false);
       } catch (e) {
         if (isAbort(e)) return;
-        setError(message(e));
+        if (isUnreachable(e)) {
+          // nothing answered: the session is probably still there. Said in the status bar,
+          // what is on screen stays, and the next turn asks again, later and later.
+          failures += 1;
+          setLost(true);
+        } else if (e instanceof ApiError && (e.status === 404 || e.status === 401 || e.status === 403)) {
+          // the watch was forgotten elsewhere, its folder is gone or closed, or the session
+          // with the server is over: asking again every three seconds would change nothing
+          onError(e);
+          setLost(false);
+          if (e.status !== 401) {
+            setWatch(null);
+            setSummary(null);
+            refreshWatches();
+          }
+          return;
+        } else onError(e);
       }
-      if (!controller.signal.aborted) timer = window.setTimeout(turn, POLL_MS);
+      if (!controller.signal.aborted) timer = window.setTimeout(turn, nextPollDelay(failures));
     };
     void turn();
     return () => {
       controller.abort();
       window.clearTimeout(timer);
+      setLost(false);
     };
-  }, [watchId, categories]);
+  }, [watchId, categories, onError, refreshWatches]);
 
   const ordered = useMemo(() => orderItems(items), [items]);
   const reference = summary?.ice.reference ?? null;
@@ -158,7 +186,7 @@ export function LiveView({ dir, onViewer, onSettings }: Props) {
         if (watch?.id === stopped.id) setWatch(stopped);
         refreshWatches();
       })
-      .catch((e) => setError(message(e)));
+      .catch(onError);
   };
   const forget = (w: LiveWatch) => {
     api.live
@@ -167,7 +195,7 @@ export function LiveView({ dir, onViewer, onSettings }: Props) {
         if (watch?.id === w.id) open(null); // nothing left to show of it
         refreshWatches();
       })
-      .catch((e) => setError(message(e)));
+      .catch(onError);
   };
 
   return (
@@ -221,12 +249,7 @@ export function LiveView({ dir, onViewer, onSettings }: Props) {
       </aside>
 
       <main className="center live-main">
-        {error && (
-          <div className="error" role="alert" data-testid="error">
-            <span>{error}</span>
-            <button onClick={() => setError(null)} aria-label="Fermer">×</button>
-          </div>
-        )}
+        <ErrorBanner problem={error} onClose={() => setError(null)} onRetry={retry} />
         {watch && summary ? (
           <>
             <StatsBar summary={summary} ice={ice} quality={quality} receivedAt={receivedAt.current} />
@@ -285,6 +308,11 @@ export function LiveView({ dir, onViewer, onSettings }: Props) {
 
       <footer className="status">
         <span>{watch ? (watch.active ? "surveillance active" : "surveillance arrêtée : l'index n'est plus mis à jour") : ""}</span>
+        {lost && (
+          <span className="warn" role="status" data-testid="live-lost">
+            le serveur ne répond pas : ce qui est affiché date de la dernière réponse, nouvelle tentative en cours…
+          </span>
+        )}
         <span className="spacer" />
         <span>{summary?.scanner.cycle_ms != null ? `dernier passage en ${summary.scanner.cycle_ms.toFixed(0)} ms` : ""}</span>
       </footer>

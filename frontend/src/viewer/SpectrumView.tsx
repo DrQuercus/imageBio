@@ -17,7 +17,8 @@ interface Props {
   apix: number | null;
   /** True when that pixel size was typed by the user: the server has to be told. */
   apixTyped: boolean;
-  onError: (message: string) => void;
+  /** Told what was thrown; the page says it to the user (api/errors.ts). */
+  onError: (error: unknown) => void;
 }
 
 const ZOOMS = [1, 2, 4];
@@ -61,7 +62,7 @@ export function SpectrumView({ path, etag, index, proc, options, apix, apixTyped
         if (isAbort(e)) return;
         setSpectrum(null);
         setProfile(null);
-        report.current(e instanceof Error ? e.message : String(e));
+        report.current(e);
       });
     return () => controller.abort();
     // options are compared by value
@@ -77,7 +78,7 @@ export function SpectrumView({ path, etag, index, proc, options, apix, apixTyped
     api
       .ctf(path, request, options, controller.signal)
       .then(setCtf)
-      .catch((e) => !isAbort(e) && report.current(e instanceof Error ? e.message : String(e)));
+      .catch((e) => !isAbort(e) && report.current(e));
     return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ctfOn, path, etag, optionsKey, index.t, index.c, index.z, tEnd, gain, gainOrient, gainInvert, apix, apixTyped]);

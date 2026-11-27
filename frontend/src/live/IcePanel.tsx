@@ -2,11 +2,13 @@ import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import type { IceReference } from "../api/types";
 import { parseThreshold } from "./store";
+import { Panel } from "../components/Panel";
 
 interface Props {
   watchId: number;
   ice: IceReference;
-  onError: (message: string) => void;
+  /** Told what was thrown; the page says it to the user (api/errors.ts). */
+  onError: (error: unknown) => void;
 }
 
 /** What turns mean counts into an ice thickness: the counts of an empty hole (read in the
@@ -31,12 +33,11 @@ export function IcePanel({ watchId, ice, onError }: Props) {
     api.live
       .setIce(watchId, parsedI0, parsedMfp)
       .then(() => setSaved(true))
-      .catch((e) => onError(e instanceof Error ? e.message : String(e)));
+      .catch((e) => onError(e));
   };
 
   return (
-    <section className="panel" data-testid="ice">
-      <div className="panel-title">Glace</div>
+    <Panel id="ice" title="Glace" folded summary={ice.calibrated ? "épaisseur en nm" : ice.i0 ? "référence saisie" : "relative à la session"}>
       <label className={`threshold${parsedI0 === undefined ? " invalid" : ""}`} title="Coups moyens d'une image prise dans un trou vide (info-bulle d'une tuile). Vide : les images les plus claires de la session servent de référence.">
         <span>Trou vide (I₀)</span>
         <input inputMode="decimal" value={i0} placeholder={ice.session ? ice.session.toFixed(1) : "—"} aria-label="Coups moyens d'un trou vide" data-testid="ice-i0"
@@ -56,6 +57,6 @@ export function IcePanel({ watchId, ice, onError }: Props) {
       <div className="note" data-testid="ice-mode">
         {ice.calibrated ? "Épaisseur absolue : comparée au trou vide." : "Glace relative aux images les plus claires de la session."}
       </div>
-    </section>
+    </Panel>
   );
 }

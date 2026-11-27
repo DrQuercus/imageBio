@@ -127,7 +127,37 @@ input[type="number"], input:not([type]), select, .filter {
   border-radius: 4px;
   color: #ffd5db;
 }
-.error button { border: none; background: none; padding: 0 4px; font-size: 16px; }
+.error button.close { border: none; background: none; padding: 0 4px; font-size: 16px; }
+.error button.act { flex: none; padding: 2px 9px; background: rgba(255, 255, 255, 0.08); border-color: rgba(255, 93, 115, 0.6); white-space: nowrap; }
+
+/* pixels are on their way: a line that runs along the top of the image, shown only when the
+   wait is long enough to be noticed (no flash for an answer that comes at once) */
+.busy-bar { position: absolute; z-index: 1; top: 0; left: 0; right: 0; height: 2px; overflow: hidden; opacity: 0; pointer-events: none; }
+.busy-bar.on { opacity: 1; transition: opacity 0.2s linear 0.35s; }
+.busy-bar::before { content: ""; position: absolute; top: 0; bottom: 0; width: 30%; background: var(--accent); }
+.busy-bar.on::before { animation: busy-run 1.1s linear infinite; }
+@keyframes busy-run { from { left: -30%; } to { left: 100%; } }
+@media (prefers-reduced-motion: reduce) { .busy-bar.on::before { animation: none; left: 0; width: 100%; opacity: 0.6; } }
+
+kbd { display: inline-block; min-width: 18px; padding: 0 5px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 3px; background: var(--bg2); font: 11px var(--mono); color: var(--text); text-align: center; white-space: nowrap; }
+.welcome { max-width: 460px; padding: 0 16px; text-align: center; line-height: 1.7; }
+.welcome .lead { color: var(--text); font-size: 15px; margin: 0 0 6px; }
+.welcome p { margin: 0 0 12px; }
+.offscreen { position: fixed; top: 0; left: -9999px; opacity: 0; }
+
+/* the page failed to draw */
+.crash { max-width: 620px; margin: 12vh auto 0; padding: 0 20px; }
+.crash h1 { font-size: 18px; margin: 0 0 10px; }
+.crash .mono { padding: 8px 10px; background: var(--bg2); border: 1px solid var(--line); border-radius: 4px; color: var(--amber); overflow-wrap: anywhere; }
+
+/* help */
+.modal-box.help-box { width: min(860px, calc(100vw - 32px)); padding: 16px 18px; }
+.help-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; font-size: 14px; }
+.help-head button { border: none; background: none; font-size: 18px; padding: 0 6px; }
+.help-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px 24px; overflow-y: auto; }
+.help-groups dl { display: block; }
+.help-row { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 8px; align-items: baseline; padding: 2px 0; }
+.help-row dd { font-family: var(--sans); font-size: 12.5px; overflow: visible; text-overflow: clip; }
 
 .panel, .browser { padding: 10px 12px; border-bottom: 1px solid var(--line); }
 .panel-title {
@@ -161,7 +191,18 @@ button.panel-title.fold:hover { color: var(--text); }
 .panel.folded > .panel-title { margin-bottom: 0; }
 
 .browser { display: flex; flex-direction: column; height: 100%; border-bottom: none; }
-.browser .filter { width: 100%; margin-bottom: 6px; }
+.browser .filter-row { display: flex; gap: 4px; margin-bottom: 6px; }
+.browser .filter { flex: 1; min-width: 0; }
+.browser .refresh { flex: none; padding: 2px 7px; font-size: 14px; line-height: 1; }
+/* the path of the folder: when it is too long its beginning is cut, never the folder one is in */
+.crumbs { margin-bottom: 8px; overflow: hidden; white-space: nowrap; direction: rtl; text-align: left; font-size: 12px; color: var(--dim); }
+.crumbs-in { display: inline-block; direction: ltr; }
+.crumb { border: none; background: none; padding: 1px 3px; border-radius: 3px; color: var(--dim); font: inherit; }
+button.crumb:hover:not(:disabled) { color: var(--accent); background: var(--bg2); }
+.crumb.here { color: var(--text); font-weight: 600; }
+.crumb-sep { padding: 0 1px; opacity: 0.6; }
+.hint.warn { color: var(--amber); }
+.hint button { padding: 1px 7px; margin-left: 2px; }
 .rows { overflow-y: auto; min-height: 0; flex: 1; }
 .row {
   display: flex;
@@ -219,6 +260,11 @@ dd input { width: 100%; }
   color: var(--dim);
   white-space: nowrap;
 }
+.status { align-items: center; min-height: 28px; }
+.status .zoom-controls { display: flex; align-items: center; gap: 3px; }
+.status .zoom-controls button { padding: 0 7px; font: 12px var(--sans); line-height: 18px; }
+.status .zoom-value { min-width: 50px; text-align: center; color: var(--text); }
+.status [data-testid="level"] { min-width: 118px; text-align: right; }
 .status [data-testid="hover-value"] { color: var(--text); }
 .status [data-testid="ruler-length"] { color: var(--amber); }
 
@@ -277,7 +323,8 @@ select.on { border-color: var(--accent); color: var(--accent); }
 .stat-value { font: 600 22px var(--mono); display: flex; align-items: center; gap: 8px; }
 .stat-value.small { font-size: 15px; }
 .stat-value.accent { color: var(--accent); }
-.stat-sub { color: var(--dim); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* two lines kept under each figure: what they say is read whole, and the tiles keep one height */
+.stat-sub { color: var(--dim); font-size: 11px; line-height: 1.3; min-height: 2.6em; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .fresh { color: #36d7a0; }
 .late { color: var(--amber); }
 .stalled { color: var(--red); }

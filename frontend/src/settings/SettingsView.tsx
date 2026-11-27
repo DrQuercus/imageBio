@@ -5,6 +5,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, isAbort } from "../api/client";
+import { errorText } from "../api/errors";
 import type { AccountRow, AdminState, KeyInfo, LogEntry, Me, SettingSection } from "../api/types";
 import {
   type ChannelDraft,
@@ -38,7 +39,7 @@ export function isSettingsTab(text: string): text is SettingsTab {
   return TABS.some((t) => t.key === text);
 }
 
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const message = errorText;
 const when = (t: number | null | undefined) =>
   t ? new Date(t * 1000).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }) : "—";
 

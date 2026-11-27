@@ -73,3 +73,13 @@ export function trackRefused(page: Page): string[] {
   });
   return refused;
 }
+
+/** The side panels of the Live mode are folded until one opens them, and the browser remembers
+ *  which were opened. A test that works in them starts as a user who opened them all before. */
+export const LIVE_PANELS = ["report", "alerts", "ice", "quality", "processing", "microscope"];
+
+export async function unfolded(page: Page, panels: string[] = LIVE_PANELS): Promise<void> {
+  await page.addInitScript((ids) => {
+    for (const id of ids) window.localStorage.setItem(`imagebio.panel.${id}`, "open");
+  }, panels);
+}

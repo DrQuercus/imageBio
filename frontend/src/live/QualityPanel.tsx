@@ -2,13 +2,15 @@ import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import type { QualityRules } from "../api/types";
 import { parseThreshold } from "./store";
+import { Panel } from "../components/Panel";
 
 interface Props {
   watchId: number;
   rules: QualityRules;
   /** Mean free path in nm, when known: the ice threshold is then also shown in nm. */
   mfp: number | null;
-  onError: (message: string) => void;
+  /** Told what was thrown; the page says it to the user (api/errors.ts). */
+  onError: (error: unknown) => void;
 }
 
 const FIELDS: { key: keyof QualityRules; label: string; unit: string; min: number; max: number; testid: string; title: string }[] = [
@@ -42,13 +44,13 @@ export function QualityPanel({ watchId, rules, mfp, onError }: Props) {
     api.live
       .setQuality(watchId, next)
       .then(() => setSaved(true))
-      .catch((e) => onError(e instanceof Error ? e.message : String(e)));
+      .catch((e) => onError(e));
   };
   const ice = parseThreshold(drafts.ice_max, 0.01, 10);
+  const chosen = FIELDS.filter((f) => rules[f.key] != null).length;
 
   return (
-    <section className="panel" data-testid="quality">
-      <div className="panel-title">Seuils d'acceptation</div>
+    <Panel id="quality" title="Seuils d'acceptation" folded summary={chosen === 0 ? "aucun" : `${chosen} seuil${chosen > 1 ? "s" : ""}`}>
       {FIELDS.map((f, k) => (
         <label key={f.key} className={`threshold${parsed[k] === undefined ? " invalid" : ""}`} title={f.title}>
           <span>{f.label}</span>
@@ -61,6 +63,6 @@ export function QualityPanel({ watchId, rules, mfp, onError }: Props) {
         <button onClick={save} disabled={!valid} data-testid="quality-save">Enregistrer</button>
         {saved && <span className="note" data-testid="quality-saved">enregistré</span>}
       </div>
-    </section>
+    </Panel>
   );
 }

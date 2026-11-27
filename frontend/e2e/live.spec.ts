@@ -2,7 +2,7 @@ import { expect, type Page, test } from "@playwright/test";
 import * as fs from "node:fs";
 import * as http from "node:http";
 import * as path from "node:path";
-import { type Debug, trackRefused } from "./helpers";
+import { type Debug, trackRefused, unfolded } from "./helpers";
 
 const SESSION = "demo/epu_session";
 const DATA = path.resolve(".e2e-data/demo/epu_session/Images-Disc1/GridSquare_1000003/Data");
@@ -34,6 +34,7 @@ test.beforeEach(async ({ page }) => {
   page.on("dialog", () => {
     throw new Error("unexpected dialog");
   });
+  await unfolded(page); // the side panels as somebody who opened them before finds them
 });
 
 test("a session is shown at once, and only the tiles in view exist", async ({ page }) => {
@@ -150,7 +151,7 @@ test("a session is chosen in the browser, listed, and stopped", async ({ page })
 
   // a directory one may not read, or that is not there
   await page.goto("/#live=demo%2Fnowhere");
-  await expect(page.getByTestId("error")).toContainText("not found");
+  await expect(page.getByTestId("error")).toContainText("Introuvable : « demo/nowhere » n'existe plus");
   await expect(page.getByTestId("live-empty")).toBeVisible();
 });
 

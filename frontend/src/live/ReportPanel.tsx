@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import type { ReportInfo, ReportListing } from "../api/types";
 import { FileBrowser } from "../components/FileBrowser";
+import { Panel } from "../components/Panel";
 
 interface Props {
   watchId: number;
@@ -9,7 +10,8 @@ interface Props {
   session: string;
   /** From the summary: a new report shows up without asking (one made by itself). */
   last: number | null;
-  onError: (message: string) => void;
+  /** Told what was thrown; the page says it to the user (api/errors.ts). */
+  onError: (error: unknown) => void;
 }
 
 const TRIGGERS: Record<ReportInfo["trigger"], string> = {
@@ -28,7 +30,7 @@ export function ReportPanel({ watchId, session, last, onError }: Props) {
   const [busy, setBusy] = useState(false);
   const [choosing, setChoosing] = useState(false);
   const [asked, setAsked] = useState<boolean | null>(null); // what was just asked, until the server says
-  const fail = (e: unknown) => onError(e instanceof Error ? e.message : String(e));
+  const fail = (e: unknown) => onError(e);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -62,8 +64,8 @@ export function ReportPanel({ watchId, session, last, onError }: Props) {
   };
 
   return (
-    <section className="panel" data-testid="report">
-      <div className="panel-title">Rapport de qualité</div>
+    <Panel id="report" title="Rapport de qualité" folded
+      summary={!listing ? "" : listing.reports.length === 0 ? "aucun pour l'instant" : `${listing.reports.length} rapport${listing.reports.length > 1 ? "s" : ""}`}>
       <div className="buttons">
         <button onClick={makeNow} disabled={busy} data-testid="report-now">{busy ? "Rapport en cours…" : "Rapport maintenant"}</button>
       </div>
@@ -122,6 +124,6 @@ export function ReportPanel({ watchId, session, last, onError }: Props) {
         ))}
       </ul>
       {listing && !listing.reports.length && <div className="note">Aucun rapport pour l'instant.</div>}
-    </section>
+    </Panel>
   );
 }

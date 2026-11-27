@@ -63,7 +63,8 @@ interface Props {
   onHover: (info: HoverInfo | null) => void;
   /** Called when a plane is on screen (the frame player waits for it). */
   onShown: (index: PlaneIndex) => void;
-  onError: (message: string) => void;
+  /** Told what was thrown; the page says it to the user (api/errors.ts). */
+  onError: (error: unknown) => void;
   onLevel: (bin: number) => void;
   /** Do not load a detail for now (a filter slider is held): the overview follows it. */
   holdDetail?: boolean;
@@ -71,6 +72,11 @@ interface Props {
   circle?: number | null;
   /** Told the intensity along the ruler, read from the finest pixels on screen. */
   onProfile?: (profile: Profile | null) => void;
+  /** Told whether pixels are being fetched (the page shows that it is working). */
+  onBusy?: (busy: boolean) => void;
+  /** The graphics card took the drawing surface back (driver reset, too many tabs, sleep):
+   *  nothing can be drawn on this canvas any more, the page must make another. */
+  onContextLost?: () => void;
 }
 
 interface Loaded {
@@ -94,6 +100,13 @@ export function ViewerCanvas(props: Props) {
   const [detailVersion, setDetailVersion] = useState(0);
   const callbacks = useRef(props);
   callbacks.current = props;
+  // requests for pixels in flight (overview and detail)
+  const pending = useRef(0);
+  const busy = useCallback((delta: number) => {
+    pending.current = Math.max(0, pending.current + delta);
+    callbacks.current.onBusy?.(pending.current > 0);
+  }, []);
+  useEffect(() => () => callbacks.current.onBusy?.(false), []);
 
   const image = useMemo<Size>(() => ({ width: info.shape.x, height: info.shape.y }), [info.shape.x, info.shape.y]);
   const channels = useMemo(() => (info.rgb ? [0, 1, 2] : [index.c]), [info.rgb, index.c]);
@@ -172,10 +185,15 @@ export function ViewerCanvas(props: Props) {
     try {
       renderer = new Renderer(canvas);
     } catch (e) {
-      callbacks.current.onError(e instanceof Error ? e.message : String(e));
+      callbacks.current.onError(e);
       return;
     }
     rendererRef.current = renderer;
+    const lost = (e: Event) => {
+      e.preventDefault();
+      callbacks.current.onContextLost?.();
+    };
+    canvas.addEventListener("webglcontextlost", lost);
     const observer = new ResizeObserver(() => {
       const rect = wrap.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) setViewport({ width: rect.width, height: rect.height });
@@ -192,6 +210,8 @@ export function ViewerCanvas(props: Props) {
       path: () => callbacks.current.path,
     };
     return () => {
+      // first: disposing of the renderer gives the context back, which is not a loss to report
+      canvas.removeEventListener("webglcontextlost", lost);
       observer.disconnect();
       cancelAnimationFrame(frameRef.current);
       renderer.deleteLayer(baseRef.current?.layer);
@@ -234,6 +254,7 @@ export function ViewerCanvas(props: Props) {
     const renderer = rendererRef.current;
     if (!renderer) return;
     const controller = new AbortController();
+    busy(1);
     loadPlanes(path, etag, options, index, channels, proc, baseBin(image), undefined, controller.signal)
       .then((set) => {
         if (controller.signal.aborted) return;
@@ -250,8 +271,9 @@ export function ViewerCanvas(props: Props) {
         callbacks.current.onShown(index);
       })
       .catch((e) => {
-        if (!isAbort(e)) callbacks.current.onError(e instanceof Error ? e.message : String(e));
-      });
+        if (!isAbort(e)) callbacks.current.onError(e);
+      })
+      .finally(() => busy(-1));
     return () => controller.abort();
     // options, channels and processing are compared by value: planeKey holds them all
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -283,6 +305,7 @@ export function ViewerCanvas(props: Props) {
     }
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
+      busy(1);
       loadPlanes(path, etag, options, index, channels, proc, wanted.bin, wanted.region, controller.signal)
         .then((set) => {
           if (controller.signal.aborted) return;
@@ -294,8 +317,9 @@ export function ViewerCanvas(props: Props) {
           refreshHover();
         })
         .catch((e) => {
-          if (!isAbort(e)) callbacks.current.onError(e instanceof Error ? e.message : String(e));
-        });
+          if (!isAbort(e)) callbacks.current.onError(e);
+        })
+        .finally(() => busy(-1));
     }, DETAIL_DELAY_MS);
     return () => {
       window.clearTimeout(timer);

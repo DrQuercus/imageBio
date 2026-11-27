@@ -5,12 +5,14 @@ import { useEffect, useState } from "react";
 import { api, isAbort } from "../api/client";
 import type { AlertCondition, AlertTestResult, LiveAlerts } from "../api/types";
 import { ALERT_LABELS, parseThreshold } from "./store";
+import { Panel } from "../components/Panel";
 
 interface Props {
   watchId: number;
   /** Conditions firing at the moment, from the summary the page already polls. */
   firing: AlertCondition[];
-  onError: (message: string) => void;
+  /** Told what was thrown; the page says it to the user (api/errors.ts). */
+  onError: (error: unknown) => void;
 }
 
 const FIELDS = [
@@ -20,8 +22,6 @@ const FIELDS = [
 ] as const;
 
 type Drafts = Record<(typeof FIELDS)[number]["key"], string>;
-
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export function AlertsPanel({ watchId, firing, onError }: Props) {
   const [alerts, setAlerts] = useState<LiveAlerts | null>(null);
@@ -48,17 +48,18 @@ export function AlertsPanel({ watchId, firing, onError }: Props) {
     api.live
       .alerts(watchId, controller.signal)
       .then(show)
-      .catch((e) => !isAbort(e) && onError(message(e)));
+      .catch((e) => !isAbort(e) && onError(e));
     return () => controller.abort();
   }, [watchId, onError]);
 
   if (!alerts) return null;
   if (alerts.channels.length === 0) {
     return (
-      <section className="panel" data-testid="alerts">
-        <div className="panel-title">Alertes</div>
-        <div className="hint">Aucun canal d'alerte n'est configuré sur ce serveur (section [alerts] de sa configuration).</div>
-      </section>
+      <Panel id="alerts" title="Alertes" folded summary="aucun canal">
+        <div className="hint">
+          Aucun canal d'alerte n'est configuré sur ce serveur : un administrateur en ajoute dans Paramètres › Alertes.
+        </div>
+      </Panel>
     );
   }
 
@@ -77,22 +78,26 @@ export function AlertsPanel({ watchId, firing, onError }: Props) {
         setSaved(true);
         setTests(null);
       })
-      .catch((e) => onError(message(e)));
+      .catch((e) => onError(e));
   };
   const test = () => {
     api.live
       .testAlerts(watchId)
       .then(setTests)
-      .catch((e) => onError(message(e)));
+      .catch((e) => onError(e));
   };
+  /** Conditions the server watches for this session. */
+  const watched = [alerts.rules.no_image_min, alerts.rules.disk_free_pct, alerts.rules.rate_drop_pct].filter((v) => v != null).length;
   const toggle = (name: string) => {
     setSaved(false);
     setChannels((c) => (c.includes(name) ? c.filter((n) => n !== name) : [...c, name]));
   };
 
   return (
-    <section className="panel" data-testid="alerts">
-      <div className="panel-title">Alertes</div>
+    <Panel id="alerts" title="Alertes" folded
+      summary={firing.length > 0
+        ? <span className="warn">en cours : {firing.map((c) => ALERT_LABELS[c]).join(", ")}</span>
+        : watched === 0 ? "aucune" : `${watched} condition${watched > 1 ? "s" : ""} · ${alerts.rules.channels.length} canal${alerts.rules.channels.length > 1 ? "aux" : ""}`}>
       {firing.length > 0 && (
         <div className="note warn" data-testid="alerts-firing">
           En cours : {firing.map((c) => ALERT_LABELS[c]).join(", ")}
@@ -142,6 +147,6 @@ export function AlertsPanel({ watchId, firing, onError }: Props) {
       {alerts.firing.some((f) => f.error) && (
         <div className="note warn">Un message n'a pas pu partir : {alerts.firing.find((f) => f.error)?.error}</div>
       )}
-    </section>
+    </Panel>
   );
 }

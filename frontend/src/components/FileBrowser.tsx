@@ -1,12 +1,14 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, isAbort } from "../api/client";
+import { describeError, isUnreachable, type Problem } from "../api/errors";
 import type { DirListing } from "../api/types";
 import { isPicksFile } from "../viewer/cryo";
 
 interface Props {
   current: string | null;
   onOpen: (path: string) => void;
-  onError: (message: string) => void;
+  /** Told what was thrown; the page says it to the user (api/errors.ts). */
+  onError: (error: unknown) => void;
   /** Told which directory is listed (null: the list of roots). */
   onDirectory?: (path: string | null) => void;
   /** Lay a coordinate file (.star, .box, .cbox, .cs) over the image shown. Absent: such files
@@ -36,6 +38,14 @@ export function FileBrowser({ current, onOpen, onError, onDirectory, onPicks, pi
   const [listing, setListing] = useState<DirListing | null>(null);
   const [filter, setFilter] = useState("");
   const [loading, setLoading] = useState(false);
+  /** Why the list of a folder, or the list of data roots, could not be read just now (what
+   *  is on screen is kept). One each: the answer to one request says nothing of the other. */
+  const [failure, setFailure] = useState<Problem | null>(null);
+  const [rootsFailure, setRootsFailure] = useState<Problem | null>(null);
+  /** Counts the times the list was asked again (the refresh button, "Réessayer"). */
+  const [asked, setAsked] = useState(0);
+  const refresh = () => setAsked((n) => n + 1);
+  const filteredDir = useRef<string | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -43,12 +53,13 @@ export function FileBrowser({ current, onOpen, onError, onDirectory, onPicks, pi
       .roots(controller.signal)
       .then((r) => {
         setRoots(r);
+        setRootsFailure(null);
         const only = r.length === 1 ? r[0] : undefined;
         if (only?.available) setDir((d) => d ?? only.name);
       })
-      .catch((e) => !isAbort(e) && onError(e instanceof Error ? e.message : String(e)));
+      .catch((e) => !isAbort(e) && setRootsFailure(describeError(e)));
     return () => controller.abort();
-  }, [onError]);
+  }, [asked]);
 
   useEffect(() => {
     if (dir === null) {
@@ -61,16 +72,26 @@ export function FileBrowser({ current, onOpen, onError, onDirectory, onPicks, pi
       .list(dir, 0, PAGE, controller.signal)
       .then((l) => {
         setListing(l);
-        setFilter("");
+        setFailure(null);
+        // the filter is for one folder: kept when its list is read again, dropped in another
+        if (filteredDir.current !== dir) setFilter("");
+        filteredDir.current = dir;
       })
       .catch((e) => {
         if (isAbort(e)) return;
-        onError(e instanceof Error ? e.message : String(e));
-        setDir(null);
+        if (isUnreachable(e) || describeError(e).retry) {
+          // nothing answered: the folder is probably still there, the list on screen is kept
+          setFailure(describeError(e));
+          return;
+        }
+        // the folder is gone or closed to this account: say so, and show the one above
+        onError(e);
+        setFailure(null);
+        setDir(dir.includes("/") ? dir.replace(/\/[^/]*$/, "") : null);
       })
-      .finally(() => setLoading(false));
+      .finally(() => !controller.signal.aborted && setLoading(false));
     return () => controller.abort();
-  }, [dir, onError]);
+  }, [dir, onError, asked]);
 
   const listed = listing?.path ?? null;
   useEffect(() => onDirectory?.(dir === null ? null : listed), [onDirectory, dir, listed]);
@@ -80,14 +101,22 @@ export function FileBrowser({ current, onOpen, onError, onDirectory, onPicks, pi
     api
       .list(dir, listing.entries.length, PAGE)
       .then((next) => setListing({ ...next, entries: [...listing.entries, ...next.entries], offset: 0 }))
-      .catch((e) => onError(e instanceof Error ? e.message : String(e)));
+      .catch((e) => onError(e));
   };
+
+  const said = dir === null ? rootsFailure : (failure ?? (listing ? null : rootsFailure));
+  const trouble = said && (
+    <div className="hint warn" role="status" data-testid="browser-failure">
+      {said.text} <button onClick={refresh} data-testid="browser-retry">Réessayer</button>
+    </div>
+  );
 
   if (dir === null || !listing) {
     return (
       <div className="browser" data-testid="browser">
         <div className="panel-title">Données</div>
-        {roots === null && <div className="hint">Chargement…</div>}
+        {trouble}
+        {!said && (roots === null || dir !== null) && <div className="hint">Chargement…</div>}
         {roots?.length === 0 && <div className="hint">Aucun dossier de données n'est accessible.</div>}
         {roots?.map((r) => (
           <button key={r.name} className="row dir" disabled={!r.available} onClick={() => setDir(r.name)}>
@@ -103,22 +132,43 @@ export function FileBrowser({ current, onOpen, onError, onDirectory, onPicks, pi
   const needle = filter.trim().toLowerCase();
   const shown = needle ? listing.entries.filter((e) => e.name.toLowerCase().includes(needle)) : listing.entries;
   const up = listing.parent;
+  // the folders above, each one click away; the end of a long path stays in view
+  const parts = listing.path.split("/");
+  const crumbs = parts.map((name, k) => ({ name, path: parts.slice(0, k + 1).join("/") }));
   return (
     <div className="browser" data-testid="browser">
-      <div className="panel-title" title={listing.path}>
-        {listing.path}
+      <nav className="crumbs" aria-label="Dossier affiché" title={listing.path} data-testid="crumbs">
+        <span className="crumbs-in">
+          <button className="crumb" onClick={() => setDir(null)} title="Les dossiers de données">Données</button>
+          {crumbs.map((crumb, k) => (
+            <span key={crumb.path}>
+              <span className="crumb-sep" aria-hidden="true">›</span>
+              {k === crumbs.length - 1 ? (
+                <span className="crumb here" aria-current="location">{crumb.name}</span>
+              ) : (
+                <button className="crumb" onClick={() => setDir(crumb.path)}>{crumb.name}</button>
+              )}
+            </span>
+          ))}
+        </span>
+      </nav>
+      <div className="filter-row">
+        <input
+          className="filter"
+          placeholder="Filtrer…"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          aria-label="Filtrer les fichiers"
+          data-testid="filter-files"
+        />
+        <button className="refresh" onClick={refresh} disabled={loading} title="Relire le dossier (de nouveaux fichiers sont peut-être arrivés)"
+          aria-label="Actualiser la liste" data-testid="browser-refresh">⟳</button>
       </div>
-      <input
-        className="filter"
-        placeholder="Filtrer…"
-        value={filter}
-        onChange={(e) => setFilter(e.target.value)}
-        aria-label="Filtrer les fichiers"
-      />
+      {trouble}
       <div className="rows">
         <button className="row dir" onClick={() => setDir(up)}>
           <span className="icon">↑</span>
-          <span className="name">{up === null ? "Racines" : ".."}</span>
+          <span className="name">{up === null ? "Dossiers de données" : ".."}</span>
         </button>
         {shown.map((e) =>
           e.kind === "dir" ? (
@@ -151,8 +201,10 @@ export function FileBrowser({ current, onOpen, onError, onDirectory, onPicks, pi
             </button>
           ),
         )}
-        {loading && <div className="hint">Chargement…</div>}
-        {!loading && shown.length === 0 && <div className="hint">Aucun fichier.</div>}
+        {loading && shown.length === 0 && <div className="hint">Chargement…</div>}
+        {!loading && shown.length === 0 && (
+          <div className="hint">{needle ? `Aucun nom ne contient « ${filter.trim()} ».` : "Ce dossier est vide."}</div>
+        )}
         {listing.entries.length < listing.total && (
           <button className="row more" onClick={more}>
             Afficher la suite ({listing.total - listing.entries.length} restants)

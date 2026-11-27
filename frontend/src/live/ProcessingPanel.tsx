@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import type { ProcessingState } from "../api/types";
+import { Panel } from "../components/Panel";
 
 interface Props {
   watchId: number;
   state: ProcessingState;
-  onError: (message: string) => void;
+  /** Told what was thrown; the page says it to the user (api/errors.ts). */
+  onError: (error: unknown) => void;
 }
 
 const STEPS = { motion: "alignement des films", ctf: "ajustement du CTF" } as const;
@@ -25,14 +27,13 @@ export function ProcessingPanel({ watchId, state, onError }: Props) {
       .setProcessing(watchId, next)
       .catch((e) => {
         setAsked(null);
-        onError(e instanceof Error ? e.message : String(e));
+        onError(e);
       })
       .finally(() => setBusy(false));
   };
   if (!state.available) return null;
   return (
-    <section className="panel" data-testid="processing">
-      <div className="panel-title">Traitement</div>
+    <Panel id="processing" title="Traitement" folded summary={on ? "en marche" : "à l'arrêt"}>
       <label className="check" title="Les programmes déclarés sur le serveur tournent sur chaque image qui arrive pendant le suivi, la plus récente d'abord. Les utilisateurs passent à tour de rôle.">
         <input type="checkbox" checked={on} disabled={busy} data-testid="processing-on" onChange={(e) => toggle(e.target.checked)} />
         <span>{state.steps.map((s) => STEPS[s]).join(", puis ")}</span>
@@ -41,6 +42,6 @@ export function ProcessingPanel({ watchId, state, onError }: Props) {
         {state.done} image{state.done > 1 ? "s" : ""} traitée{state.done > 1 ? "s" : ""}
         {on && state.waiting > 0 ? `, ${state.waiting} en attente` : ""}
       </div>
-    </section>
+    </Panel>
   );
 }
