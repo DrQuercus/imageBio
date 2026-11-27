@@ -423,7 +423,9 @@ def create_app(
             raise InvalidRequestError("a region needs x, y, w and h together")
         region = (x, y, w, h) if all(given) else None
         # "2": filtered reduced views are reduced before they are filtered since lot A (ADR 013)
-        tag = ("plane", 2, options_key(options), t, c, z, bin, region, proc.key())
+        # "3": a predictor declared on uncompressed TIFF data is ignored whatever the tifffile
+        #      installed (an older one undid a differencing: other pixels for those files)
+        tag = ("plane", 3, options_key(options), t, c, z, bin, region, proc.key())
         etag = _etag(FileId.of(resolved.real), *tag)
         base_headers = {"ETag": etag, "Cache-Control": _CACHE_CONTROL, "Vary": "Accept-Encoding"}
         if _not_modified(request, etag):
@@ -453,7 +455,7 @@ def create_app(
         options = _check_query(request, _STATS_PARAMS | {"bin"})
         resolved = file_of(request, path)
         stats, file_id = service.stats(resolved.real, t, c, z, options, proc, bin)
-        etag = _etag(file_id, "stats", 2, options_key(options), t, c, z, proc.key(), bin)
+        etag = _etag(file_id, "stats", 3, options_key(options), t, c, z, proc.key(), bin)
         headers = {"ETag": etag, "Cache-Control": _CACHE_CONTROL}
         if _not_modified(request, etag):
             return Response(status_code=304, headers=headers)

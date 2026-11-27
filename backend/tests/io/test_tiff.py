@@ -509,25 +509,53 @@ def test_degenerate_sample_layouts(tmp_path: Path):
         assert np.array_equal(all_planes(ds)[:, :, 0], thin.transpose(0, 3, 1, 2))
 
 
-def test_fill_order_and_predictor_without_compression(tmp_path: Path):
+def test_fill_order_without_compression(tmp_path: Path):
     # uncompressed but not "final": the bytes read from the file are post-processed
     stored = pattern((6, 10), np.uint16)
     page = gray_page(10, 6, stored.astype(">u2").tobytes(), bits=16)
-    references = {
-        266: imagecodecs.bitorder_decode(
-            stored.astype(">u2").tobytes()
-        ),  # FillOrder 2: bits reversed in each byte
-        317: np.cumsum(stored, axis=1, dtype=np.uint16).astype(">u2").tobytes(),  # horizontal differencing
-    }
-    for code, expected in references.items():
-        path = tmp_path / f"tag{code}.tif"
-        path.write_bytes(build_tiff([RawPage({**page.tags, code: (SHORT, [2])}, page.data)], byteorder=">"))
-        with tifffile.TiffFile(path) as tif:
-            assert tif.pages.first.is_contiguous and not tif.pages.first.is_final
-        with open_tiff(path) as ds:
-            assert np.array_equal(read(ds), np.frombuffer(expected, ">u2").reshape(6, 10)), code
-    with open_tiff(tmp_path / "tag266.tif") as ds:
-        assert np.array_equal(read(ds), tifffile.imread(tmp_path / "tag266.tif"))
+    expected = imagecodecs.bitorder_decode(
+        stored.astype(">u2").tobytes()
+    )  # FillOrder 2: bits reversed in each byte
+    path = tmp_path / "tag266.tif"
+    path.write_bytes(build_tiff([RawPage({**page.tags, 266: (SHORT, [2])}, page.data)], byteorder=">"))
+    with tifffile.TiffFile(path) as tif:
+        assert tif.pages.first.is_contiguous and not tif.pages.first.is_final
+    with open_tiff(path) as ds:
+        assert np.array_equal(read(ds), np.frombuffer(expected, ">u2").reshape(6, 10))
+        assert np.array_equal(read(ds), tifffile.imread(path))
+        assert not any("predictor" in w for w in ds.info.warnings)
+
+
+@pytest.mark.parametrize("pages", [1, 3])
+def test_a_predictor_on_uncompressed_data_is_ignored_and_said(tmp_path: Path, pages: int):
+    """libtiff applies predictors inside its compression codecs only: ImageJ reads such a file
+    as stored. tifffile undid the differencing until 2026.11.8 and ignores it since 2026.11.12:
+    what imageBio shows must be the same with either, and the file is flagged."""
+    stored = [pattern((6, 10), np.uint16) + 7 * k for k in range(pages)]
+    raw = [
+        RawPage({**page.tags, 317: (SHORT, [2])}, page.data)
+        for page in (gray_page(10, 6, s.astype(">u2").tobytes(), bits=16) for s in stored)
+    ]
+    path = tmp_path / "tag317.tif"
+    path.write_bytes(build_tiff(raw, byteorder=">"))
+    with open_tiff(path) as ds:
+        assert ds.info.shape[0] * ds.info.shape[2] == pages
+        for k in range(pages):
+            assert np.array_equal(all_planes(ds).reshape(pages, 6, 10)[k], stored[k]), (
+                k
+            )  # the bytes of the file
+        flagged = [w for w in ds.info.warnings if "predictor" in w]
+        assert len(flagged) == 1 and "ignored" in flagged[0] and "horizontal differencing" in flagged[0]
+    with tifffile.TiffFile(path) as tif:
+        ignores = bool(tif.pages.first.is_final)  # the reference of this installation agrees, or is older
+    if ignores:
+        assert np.array_equal(tifffile.imread(path).reshape(pages, 6, 10), np.stack(stored))
+    # compressed, the predictor is applied, by every version: nothing to flag
+    truth = pattern((6, 10), np.uint16)
+    tifffile.imwrite(tmp_path / "lzw.tif", truth, compression="lzw", predictor=True)
+    with open_tiff(tmp_path / "lzw.tif") as ds:
+        assert np.array_equal(read(ds), truth)
+        assert not any("predictor" in w for w in ds.info.warnings)
 
 
 def test_multi_sample_pages_are_decoded_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

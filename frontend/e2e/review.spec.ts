@@ -195,11 +195,14 @@ test("the size of the gallery's tiles does not ask the server for every picture 
   await openFile(page, "demo/movie.mrc");
   await page.getByTestId("gallery-toggle").click();
   await expect(page.getByTestId("gallery-tile").first()).toBeVisible();
+  // the first pictures are on screen before the slider moves (they are asked for lazily)
+  const loaded = () => page.getByTestId("gallery-tile").locator("img").evaluateAll((images) => images.filter((i) => (i as HTMLImageElement).naturalWidth > 0).length);
+  await expect.poll(loaded).toBeGreaterThan(5);
   for (const size of [144, 160, 176, 192, 208, 224, 240, 256, 240, 224, 208]) {
     await page.getByTestId("gallery-size").fill(String(size));
     await page.waitForTimeout(60);
   }
-  await page.waitForTimeout(500);
+  await expect.poll(loaded).toBeGreaterThan(5); // those of the last size
   expect([...sizes].sort()).toEqual(["128", "256"]);
   expect(asked).toBeLessThanOrEqual(60); // 30 frames, twice; it was some 350
 });

@@ -651,7 +651,7 @@ class TiffDataset(Dataset):
             page = self._series[index]
         if page is None:
             raise CorruptFileError(f"{self._path.name}: plane {index} is missing from the file")
-        return (page.dataoffsets[0], None) if page.is_final else (None, page)
+        return (page.dataoffsets[0], None) if _stored_as_pixels(page) else (None, page)
 
     def _raw(self, offset: int, shape: tuple[int, ...]) -> np.ndarray[Any, Any]:
         dtype = self._layout.stored_dtype
@@ -728,6 +728,43 @@ def _parse(
             log.warning("tiff: unusable OME-XML in %s: %r", tif.filename, e)
     tif = _tifffile(file, ome=False)
     return tif, list(tif.series), None
+
+
+def _stored_as_pixels(page: Any) -> bool:
+    """Whether the bytes of the page are its pixels, read as they are.
+
+    A predictor (differencing) declared on data that are not compressed is ignored: libtiff
+    only applies predictors inside its compression codecs, so ImageJ and every program built on
+    it read such a file as stored, and tifffile does the same since 2026.11.12 (earlier
+    versions undid a differencing). What imageBio shows must not depend on the version of
+    tifffile installed: the rule is set here, and the file is flagged (``_ignored_predictor``).
+    """
+    if page.is_final:
+        return True
+    return bool(page.is_contiguous and int(page.fillorder) == 1 and not page.is_subsampled)
+
+
+_PREDICTOR_TAG: Final = 317
+_PREDICTORS: Final = {2: "horizontal differencing", 3: "floating-point differencing"}
+
+
+def _ignored_predictor(keyframe: Any) -> str | None:
+    """The warning a file deserves when it declares a predictor on uncompressed data. The tag
+    itself is read: a tifffile that ignores the predictor also forgets that it was declared."""
+    if int(keyframe.compression) != 1:
+        return None
+    tag = keyframe.tags.get(_PREDICTOR_TAG)
+    try:
+        declared = int(tag.value) if tag is not None else 1
+    except (TypeError, ValueError):  # a tag that is not one number: nothing can be said of it
+        return None
+    if declared == 1:
+        return None
+    return (
+        f"the file declares a predictor ({_PREDICTORS.get(declared, declared)}) on uncompressed data: "
+        "it is ignored, as ImageJ and libtiff do; if the image looks like differences between "
+        "neighbouring pixels, the program that wrote it applied one anyway"
+    )
 
 
 def _check_page(page: Any, index: int, nbytes: int, size: int, name: str) -> bool:
@@ -855,6 +892,9 @@ def _open(file: IO[bytes], path: Path, series_index: int) -> TiffDataset:
         raise CorruptFileError(f"{name}: unsupported pixel type ({stored})")
     if dtype_warning:
         warnings.append(dtype_warning)
+    predictor_warning = _ignored_predictor(keyframe)
+    if predictor_warning:
+        warnings.append(predictor_warning)
 
     # the pages of the series: axes, presence of their data
     lead = _page_axes(series.axes, series.shape, samples * size_y * size_x)

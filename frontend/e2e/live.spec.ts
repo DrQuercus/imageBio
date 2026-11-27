@@ -283,8 +283,10 @@ test("images are measured: ice against the session, and a mark on crystalline ic
   expect(count).toBeGreaterThan(100);
   await expect(page.getByTestId("stage-map")).toHaveAttribute("data-rejected", "1");
   type Point = { x: number; y: number; name: string; verdict: string };
-  const drawn = await page.evaluate(() => (window as unknown as { __imagebioStage: () => Point[] }).__imagebioStage());
-  expect(drawn).toHaveLength(count);
+  // (the points are placed once the map knows its size: a moment after it appears)
+  const stage = () => page.evaluate(() => (window as unknown as { __imagebioStage?: () => Point[] }).__imagebioStage?.() ?? []);
+  await expect.poll(async () => (await stage()).length).toBe(count);
+  const drawn = await stage();
   expect(new Set(drawn.map((p) => `${Math.round(p.x)},${Math.round(p.y)}`)).size).toBeGreaterThan(50); // spread over the grid, not piled up
   // the point of the rejected image says which it is and why, and opens it
   const rejected = drawn.find((p) => p.verdict === "rejected")!;
