@@ -6,14 +6,18 @@ Deux écrans, en haut de la page : la **Visionneuse**, avec son panneau **Cryo**
 
 ## Ouvrir une image
 
-Le panneau de gauche liste les dossiers auxquels vous avez droit. Cliquez sur un fichier : MRC et MRCS, TIFF (y compris ImageJ et OME), EER, PNG, JPEG. La zone « Filtrer… » réduit la liste.
+Le panneau de gauche liste les dossiers auxquels vous avez droit. Cliquez sur un fichier : MRC et MRCS, TIFF (y compris ImageJ et OME), EER, PNG, JPEG.
+
+- Le chemin du dossier est en haut de la liste : chaque dossier parent s'ouvre d'un clic.
+- « Filtrer… » cherche dans tout le dossier, pas seulement dans les noms déjà affichés.
+- **⟳** relit le dossier : utile pendant une collecte, quand des fichiers arrivent.
 
 L'adresse de la page décrit ce que vous voyez (fichier, plan, zoom, réglages) : copiez-la pour montrer exactement la même vue à un collègue.
 
 | Action | Souris | Clavier |
 |---|---|---|
-| Zoom | molette, centrée sur le curseur | `+` `-` |
-| Ajuster à la fenêtre, 1 pixel image = 1 pixel écran | | `F`, `1` |
+| Zoom | molette, centrée sur le curseur ; boutons en bas à droite, à côté du pourcentage | `+` `-` |
+| Ajuster à la fenêtre, 1 pixel image = 1 pixel écran | « Ajuster », « 1:1 » en bas à droite | `F`, `1` |
 | Déplacer | glisser | `Échap` revient à cet outil |
 | Mesurer une distance (Å, nm) | glisser avec la règle | `R` |
 | Contraste automatique, inverser | | `A`, `I` |
@@ -23,14 +27,19 @@ L'adresse de la page décrit ce que vous voyez (fichier, plan, zoom, réglages) 
 | Image suivante, précédente du dossier, réglages gardés | ◀ ▶ en haut | `N`, `B` (ou `Page ↓`, `Page ↑` hors d'un curseur) |
 | Cercle d'un diamètre en Å autour du curseur | | `C` |
 | Couper ou rallumer les filtres | | `L` |
+| Tous les raccourcis | **?** en haut à droite | `?` |
 
-La valeur sous le curseur est la vraie valeur du pixel. Le contraste, le gamma et la palette se règlent sans rien recharger.
+La valeur sous le curseur est la vraie valeur du pixel. Le contraste, le gamma et la palette se règlent sans rien recharger. Le noir et le blanc se tapent aussi : la valeur s'applique avec `Entrée` ou en quittant le champ.
+
+**Panneaux.** Chaque panneau de droite (Contraste, Pile, Cryo, Fichier) se replie en cliquant son titre ; replié, il résume ce qu'il contient. Le navigateur s'en souvient d'une visite à l'autre. Rien ne bouge sous la souris quand vous tenez un curseur ou que vous zoomez.
+
+**Quand quelque chose ne va pas.** Un bandeau le dit en haut de l'image, avec ce qu'on peut faire : « Réessayer » si le serveur n'a pas répondu, « Recharger » si votre session a expiré. Recliquer sur le fichier le redemande aussi. Un trait bleu court en haut de l'image pendant qu'elle se charge.
 
 **Taille de pixel.** Elle est en haut à droite, en orange, comme dans la première version : la valeur utilisée, d'où elle vient (en-tête, XML, saisie), la taille à l'écran quand l'image est réduite, et Nyquist. Quand le fichier ne la donne pas, saisissez-la. Quand l'en-tête se trompe, tapez la bonne valeur : elle remplace celle du fichier pour la règle, les filtres, le CTF, le lien et l'export vers Fiji ; « Rétablir » revient à celle du fichier. Elle vous suit avec `N` et `B` vers les images de même taille et de même taille de pixel d'origine, pas vers les autres (vignettes, films bruts).
 
 **Règle, profil, cercle.** La longueur mesurée s'affiche en grand sous la taille de pixel, avec le profil d'intensité le long de la règle ; « Copier » met les valeurs (distance en Å, intensité) dans le presse-papier pour un tableur. Le profil est lu sur les pixels affichés : en vue réduite, ce sont des moyennes, et le panneau le dit ; zoomez pour la pleine résolution. Le cercle (`C`) suit le curseur à un diamètre en Å choisi : la taille d'une particule, d'un trou ou d'une boîte.
 
-**Ouvrir dans Fiji** télécharge le plan affiché, tel qu'il est traité, en TIFF ImageJ avec sa taille de pixel ; « Pile » télécharge tout le fichier. Les mesures de régions, seuillages et comptages se font dans Fiji.
+**Ouvrir dans Fiji** télécharge le plan affiché, tel qu'il est traité, en TIFF ImageJ avec sa taille de pixel ; « + pile » télécharge tout le fichier. Les mesures de régions, seuillages et comptages se font dans Fiji.
 
 ## Panneau Cryo
 
@@ -48,6 +57,10 @@ La valeur sous le curseur est la vraie valeur du pixel. Le contraste, le gamma e
 3. Le bandeau donne le débit, la dernière image, les fichiers non finis, l'espace disque, la glace et la part d'images acceptées.
 
 Sur chaque tuile : le défocus estimé, jusqu'où vont les anneaux, la glace, et un repère pour un anneau de glace cristalline ou un trou vide. La grille se trie et se filtre selon ces mesures. Un clic ouvre l'image dans la visionneuse.
+
+Les réglages de la session sont à gauche, repliés sous leur titre avec un résumé (« Alertes : 2 conditions · 1 canal », « Seuils d'acceptation : aucun ») : cliquez un titre pour l'ouvrir. Une alerte en cours s'y affiche même replié.
+
+Si le serveur ne répond plus (redémarrage, réseau), la barre du bas le dit, ce qui est à l'écran reste affiché, et la page reprend toute seule dès qu'il répond.
 
 - **Glace** : par défaut, relative aux images les plus claires de la session. Pour une épaisseur en nm, donnez les coups moyens d'un trou vide (I₀) et le libre parcours moyen du microscope (300 à 400 nm).
 - **Seuils d'acceptation** : résolution d'ajustement, glace, anneau, dérive, plage de défocus. Les images hors seuils sont marquées « rejetée » ; rien n'est supprimé ni déplacé.

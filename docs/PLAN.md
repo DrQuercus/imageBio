@@ -640,6 +640,13 @@ Demande : une page de paramètres (comptes, réglages), la taille de pixel et le
 - Ce qu'un assistant en ligne lit part chez lui : la page et le guide le disent ; le choix reste à la personne.
 - Pas essayé : un vrai assistant branché sur un vrai serveur (le serveur MCP est testé par ses messages, contre un vrai serveur imageBio), ni les clés avec l'authentification unique.
 
+**Tenue à l'usage de l'interface (27 novembre 2026) : fait.** Demande : des curseurs passe-bas et passe-haut qui faisaient bouger l'interface, une application pas assez simple à prendre en main, à rendre robuste.
+- Mesuré puis corrigé : une ligne apparaissait dans le panneau Contraste pendant qu'on tenait un curseur de filtre et poussait tout de 23 px, curseur compris ; de même en zoomant. Plus rien ne bouge sous la souris, et un test le mesure.
+- Panneaux repliables avec résumé (dans le Live, les réglages d'une session sont repliés au départ), erreurs dites en français avec « Réessayer » ou « Recharger », trait de chargement, aide des raccourcis, navigateur de fichiers (chemin cliquable, relecture, filtre sur tout le dossier), zoom à côté du pourcentage.
+- Pannes passagères : serveur absent dit sans perdre l'écran et repris tout seul, session expirée, page qui échoue à se dessiner, surface graphique reprise par la carte.
+- Relecture indépendante de l'interface (la première : les quatre précédentes portaient sur le serveur) : douze défauts, tous corrigés avec un test vérifié en échec sur le code d'avant.
+- Détail : [`frontend/README.md`](../frontend/README.md), « Tenue à l'usage ». Toujours pas essayé sur de vraies données.
+
 ### Plus tard
 
 - Cartes d'atlas.

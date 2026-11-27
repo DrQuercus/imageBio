@@ -51,6 +51,10 @@ Network-deployed scientific image application (web): a viewer, a Cryo mode and a
 - Requests for pixels are built from what is on screen (`onScreen`, `shownOptions` and the clamped `index` in `App.tsx`), never from the `path`, `options` or index being loaded: mixing the two asks the server for planes that do not exist. End-to-end tests can assert it with `trackRefused`.
 - The page's CSP forbids eval and inline scripts: no inline `style`/`script` in markup (React's `style` prop is fine: it goes through the CSSOM, and the Live grid needs it), and in Playwright pass functions (not strings) to `waitForFunction`.
 - No `dangerouslySetInnerHTML`, no `innerHTML`: file names are untrusted text.
+- Nothing moves under the pointer: what appears while a slider is held, a zoom changes level or a frame changes must not take a line of a panel (lay it over something, or keep its room always). `e2e/layout.spec.ts` measures it; add the control you add to its list.
+- A component hands the error it caught to its parent as it is (`onError(e)`); only `api/errors.ts` turns it into a sentence, in French, by the server's code. A message of the server is never shown alone, and never a parser's or a browser's. Whatever can fail for a moment (server restarting, network) must recover without a reload: say it, keep what is on screen, ask again.
+- Side panels are `components/Panel.tsx` (fold, summary, remembered); a field that shows a value of the server and is typed in goes through `live/drafts.ts` or commits on Enter, so that an answer arriving meanwhile does not erase what is being typed. Small pictures are `components/Thumb.tsx`.
+- A regression test is only proof once it was seen to fail on the code before: build that code (a build that fails leaves the new bundle in place, and the test then passes on it).
 
 ## Working within the usage limit
 

@@ -37,7 +37,7 @@ npm run dev
 - **Galerie** (bouton « Galerie », touche `G`) : tous les plans d'une pile côte à côte, pour des particules extraites, les sections d'un volume ou des moyennes de classes. Un clic ouvre le plan dans la visionneuse. Les moyennes de classes 2D de RELION (`*_classes.mrcs`) portent la part des particules et la résolution de chaque classe, lues dans le fichier `_model.star` voisin, et se trient par population ou par numéro.
 - **Palettes** : gris, Fire et Ice d'ImageJ, Viridis, HiLo, couleurs pures, import d'un fichier `.lut`.
 - **Lien partageable** : le fichier, le plan, le zoom, la fenêtre, la palette et les réglages du mode Cryo sont dans l'adresse.
-- **Ouvrir dans Fiji** : télécharge le plan affiché, tel qu'il est traité, en TIFF ImageJ avec sa taille de pixel ; « Pile » télécharge tout le fichier tel qu'il est enregistré (1 Gio au plus). imageBio ne mesure pas de régions et ne seuille pas : cela se fait dans Fiji ([ADR 009](../docs/adr/009-perimetre-cryo-et-live.md)).
+- **Ouvrir dans Fiji** : télécharge le plan affiché, tel qu'il est traité, en TIFF ImageJ avec sa taille de pixel ; « + pile » télécharge tout le fichier tel qu'il est enregistré (1 Gio au plus). imageBio ne mesure pas de régions et ne seuille pas : cela se fait dans Fiji ([ADR 009](../docs/adr/009-perimetre-cryo-et-live.md)).
 
 ## Mode Live
 
@@ -96,11 +96,29 @@ Le panneau **Cryo** apparaît pour toute image qui n'est pas en couleurs. Les ca
 | Molette | Zoom centré sur le curseur |
 | Double-clic | Ajuster à la fenêtre |
 
+## Tenue à l'usage
+
+Ajouté le 27 novembre 2026, après un tour de l'application à l'écran et une relecture indépendante de l'interface.
+
+- **Rien ne bouge sous la souris.** Ce qui apparaît pendant qu'on tient un curseur ou qu'on zoome ne prend pas de ligne : la note de l'histogramme réduit est posée sur l'histogramme, le niveau à l'écran et Nyquist ont chacun leur ligne, les options de filtre sont toujours là (grisées sans filtre). Les colonnes gardent la place de leur barre de défilement, la barre du haut tient sur une ligne. `e2e/layout.spec.ts` mesure la position de chaque commande pendant un glissement, un zoom, un défilement de frames et à trois largeurs de fenêtre.
+- **Panneaux repliables** (`components/Panel.tsx`) : un clic sur le titre, un résumé quand c'est replié, l'état gardé par le navigateur. Dans le Live, les six panneaux de réglages d'une session sont repliés au départ. Un panneau replié n'affiche pas son contenu, mais garde ses saisies.
+- **Erreurs** (`api/errors.ts`) : le serveur répond un code stable et une phrase en anglais ; l'interface dit en français ce qui s'est passé et ce qu'on peut faire (`ErrorBanner` : « Réessayer », « Recharger »). Tout composant remonte l'erreur brute (`onError(e)`), jamais un texte. Un message tombe dès qu'un fichier s'ouvre. Une réponse qui n'est pas du JSON, ou une redirection (jamais suivie), est dite comme une session à renouveler.
+- **Serveur absent.** Visionneuse : « Réessayer », ou recliquer le fichier. Live : la barre d'état le dit, l'écran reste, la boucle redemande de moins en moins souvent (30 s au plus) et tout de suite quand le réseau ou l'onglet revient ; une session oubliée ailleurs arrête la boucle. Les vignettes qui ont échoué sont redemandées (`components/Thumb.tsx`).
+- **Chargement** : un trait court en haut de l'image tant que des pixels sont en route, sauf pour une réponse immédiate.
+- **Page blanche** : `ErrorBoundary` affiche un message et un bouton pour recharger. Un canevas dont la carte graphique a repris la surface est remplacé, et l'image revient.
+- **Saisie** : le noir et le blanc de la fenêtre se tapent en entier et s'appliquent à `Entrée` ; les champs des panneaux du Live ne sont plus réécrits par le serveur pendant qu'on y tape (`live/drafts.ts`).
+- **Navigateur de fichiers** : chemin cliquable, bouton pour relire le dossier, filtre qui cherche dans tout le dossier, liste gardée quand le serveur ne répond pas.
+- **Aide** : `?` liste les raccourcis. Les boutons de zoom sont en bas, à côté du pourcentage.
+- **Carte des acquisitions** sur un canevas : 30 000 images ne coûtent plus 30 000 éléments de page.
+
+Non fait : replier les colonnes latérales pour donner toute la largeur à l'image sur un petit écran.
+
 ## Organisation du code
 
 ```
 src/
   api/client.ts, types.ts     client typé de l'API ; décodage des plans
+  api/errors.ts               ce qui a échoué, dit à l'utilisateur (fonctions pures)
   viewer/view.ts              géométrie de la vue, choix du niveau de détail (fonctions pures)
   viewer/gl.ts                moteur de rendu WebGL2 (textures flottantes, shader de contraste)
   viewer/planes.ts            chargement des plans, cache côté client
@@ -111,6 +129,7 @@ src/
   viewer/gallery.ts, Gallery.tsx   galerie d'une pile : ordre et étiquettes (fonctions pures), grille de vignettes
   viewer/SpectrumView.tsx     spectre de puissance, anneaux de résolution, moyenne radiale
   live/store.ts               mode Live : fusion des changements, grille virtuelle, libellés (fonctions pures)
+  live/drafts.ts              champs qui suivent le serveur sans écraser ce qu'on tape
   live/LiveView.tsx           mode Live : sessions suivies, boucle de suivi, mise en page
   live/ImageGrid.tsx, StatsBar.tsx, RateGraph.tsx   grille de vignettes, cartes d'état, graphe
   live/AlertsPanel.tsx, IcePanel.tsx   règles d'alerte de la session, étalonnage de la glace
@@ -125,7 +144,10 @@ src/
                               dossiers, microscope et Live, alertes, configuration, journal
   settings/assistant.ts       configuration MCP et commandes à copier (fonctions pures)
   components/                 navigateur de fichiers, contraste, pile, panneau Cryo, informations,
-                              taille de pixel (ScalePanel), règle, profil et cercle (MeasurePanel)
+                              taille de pixel (ScalePanel), règle, profil et cercle (MeasurePanel),
+                              panneau repliable (Panel), bandeau d'erreur (ErrorBanner), garde-fou
+                              d'affichage (ErrorBoundary), vignette qui se redemande (Thumb), aide (Help)
+  clipboard.ts                copie d'un texte, avec ou sans presse-papier du navigateur
   state/url.ts                état de la vue dans l'adresse
   App.tsx                     l'application
 tests/                        tests unitaires (vitest)
@@ -152,6 +174,9 @@ Les tests de bout en bout lancent le vrai backend sur des fichiers générés pa
 - `e2e/live.spec.ts` vérifie le mode Live sur une session de 120 expositions écrite par le microscope simulé : affichage immédiat, tuiles limitées à ce qui est visible, image écrite en deux moitiés qui reste « en cours » entre les deux, aller-retour avec la visionneuse, démarrage, arrêt et oubli d'une surveillance, image de glace cristalline déposée dans la session et marquée comme telle, réglage d'une alerte et message d'essai reçu par un récepteur local ; étalonnage de la glace en nanomètres, marques, tri, filtre et vue des carrés ; seuils d'acceptation (tuile rejetée, décompte, filtre) et carte des acquisitions ; graphiques, rapport de qualité (écrit, lu, téléchargé, réglage gardé ; l'atlas trouvé dans la session et la vue de chaque carré dans la page, un autre atlas choisi dans l'explorateur puis retiré) et microscope de la session ; programmes du serveur (un remplaçant de CTFFIND déclaré par le serveur de test : la case, le résultat sur la tuile d'une image qui arrive, le choix gardé par le serveur).
 - `e2e/settings.spec.ts` vérifie la page de paramètres (serveur de test en mode autonome : son utilisateur est administrateur) : son compte, atteint depuis la visionneuse et le Live ; un dossier hors des parents permis refusé sans chemin dans le message, un dossier voisin ajouté, servi aussitôt, gardé, puis le retour au fichier ; microscope, Live, canal d'alerte (dont les utilisateurs ne voient que le nom), compte ajouté puis retiré, journal sans adresse ; et un changement refusé parce qu'un autre administrateur a enregistré entre-temps.
 - `e2e/keys.spec.ts` vérifie les clés personnelles (serveur en mode proxy) : une clé faite dans la page, montrée une fois et plus après un rechargement, qui lit avec les droits de sa propriétaire, se voit refuser une écriture et ne marche plus une fois révoquée ; un administrateur qui voit les clés d'un compte et les révoque ; le client téléchargé ; les extraits de configuration sans la clé. `e2e/settings.spec.ts` vérifie aussi l'onglet « Scripts et IA » en mode autonome (pas de clé, configuration sans clé, fichiers et description de l'API servis).
+- `e2e/layout.spec.ts` vérifie que rien ne bouge : chaque commande garde sa place pendant qu'un curseur de filtre est tenu, pendant un zoom à travers les niveaux, pendant le défilement des frames, et la barre du haut tient sur une ligne à 1280, 1024 et 900 pixels.
+- `e2e/robust.spec.ts` vérifie ce qui se passe quand ça va mal, en refusant, retardant ou remplaçant des réponses : erreurs en français et oubliées à l'ouverture suivante, « Réessayer », session expirée, trait de chargement, perte de la surface graphique, page qui échoue à se dessiner, panneaux repliés et retrouvés, aide, navigateur de fichiers (chemin, relecture, panne), Live sans serveur puis de retour, session oubliée ailleurs, copie du lien sans presse-papier.
+- `e2e/review.spec.ts` : une régression par défaut trouvé à la relecture indépendante de l'interface (dix scénarios, vérifiés en échec sur le code d'avant).
 - `e2e/cryo.spec.ts` vérifie le mode Cryo sur des fichiers dont la réponse est connue : un réseau de période 10 Å (passe-bas, pic du spectre sur l'anneau de 10 Å), une pile en escalier (moyenne des frames 3 à 7), un film EER (regroupement des fractions) et un détecteur synthétique dont le gain est enregistré tête en bas (détection et correction) ; des pointés dessinés au pixel près (fichier de boîtes, fichier d'un jeu entier, retournement, diamètre, seuil de score) ; et la réduction dans Fourier demandée pour la vue d'ensemble comme pour le détail ; le profil net et la touche `L` ; un curseur de filtre tenu qui ne demande que la vue d'ensemble, puis le détail au relâchement ; la taille de pixel saisie qui remplace celle de l'en-tête (filtre, lien, export) puis la rétablit ; le défocus lu sur une image synthétique de CTF connu, et aucune valeur annoncée sur une image sans anneaux.
 
 La page interdit `eval` et les scripts en ligne (Content-Security-Policy). Dans un test Playwright, passez une fonction à `page.waitForFunction`, pas une chaîne.
