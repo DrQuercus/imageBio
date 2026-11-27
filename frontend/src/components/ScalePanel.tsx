@@ -100,12 +100,15 @@ export function ScalePanel({ info, fileApix, userApix, onUserApix, level, childr
           onKeyDown={(e) => e.key === "Enter" && commit(draft)} />
       </div>
       {origin}
+      {/* two lines of fixed height: zooming changes their text, never the place of what follows */}
       {apix !== null && (
-        <div className="note" data-testid="apix-level">
-          {level > 1
-            ? `À l'écran : ${formatValue(Number((apix * level).toPrecision(4)))} Å/px (réduit ${level}×)`
-            : "À l'écran : pleine résolution"}
-          {" · "}Nyquist {formatResolution(2 * apix)}
+        <div className="note apix-level" data-testid="apix-level">
+          <span>
+            {level > 1
+              ? `À l'écran : ${formatValue(Number((apix * level).toPrecision(4)))} Å/px (réduit ${level}×)`
+              : "À l'écran : pleine résolution"}
+          </span>
+          <span>Nyquist {formatResolution(2 * apix)}</span>
         </div>
       )}
       {children}

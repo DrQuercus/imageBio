@@ -53,10 +53,12 @@ input[type="number"], input:not([type]), select, .filter {
 
 .app {
   display: grid;
-  grid-template: "top top top" auto "left center right" minmax(0, 1fr) "status status status" auto / 260px minmax(0, 1fr) 290px;
+  grid-template: "top top top" auto "left center right" minmax(0, 1fr) "status status status" auto / 264px minmax(0, 1fr) 306px;
   height: 100%;
 }
 
+/* One line, whatever the window: a bar that wraps pushes the whole page down. What does not
+   fit is reached by scrolling the bar sideways (its scrollbar is not drawn). */
 .topbar {
   grid-area: top;
   display: flex;
@@ -65,16 +67,34 @@ input[type="number"], input:not([type]), select, .filter {
   padding: 6px 12px;
   background: var(--bg1);
   border-bottom: 1px solid var(--line);
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.topbar::-webkit-scrollbar { display: none; }
+.topbar > * { flex: none; }
+.topbar > .spacer { flex: 1 1 0; min-width: 0; }
+.topbar > .session { flex: 0 1 auto; }
+@media (max-width: 1180px) {
+  .topbar { gap: 8px; padding: 6px 8px; }
+  .topbar button, .topbar a.button { padding: 4px 7px; }
+  .topbar .logo { display: none; }
 }
 .logo { font-weight: 700; letter-spacing: 0.02em; color: var(--accent); }
 .group { display: flex; gap: 4px; }
 .spacer { flex: 1; }
 .user { color: var(--dim); }
 
+/* the room of the scrollbar is kept whether it is drawn or not: a panel that grows past the
+   window must not narrow the column, and with it every slider in it */
 .left, .right {
   background: var(--bg1);
   overflow-y: auto;
   min-height: 0;
+  scrollbar-gutter: stable;
 }
 .left { grid-area: left; border-right: 1px solid var(--line); }
 .right { grid-area: right; border-left: 1px solid var(--line); }
@@ -120,6 +140,25 @@ input[type="number"], input:not([type]), select, .filter {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* a panel that folds: its title is the button */
+button.panel-title.fold {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  width: 100%;
+  padding: 0;
+  border: none;
+  border-radius: 2px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+button.panel-title.fold:hover { color: var(--text); }
+.panel-title .chevron { width: 9px; flex: none; font-size: 10px; }
+.panel-title .panel-name { flex: none; }
+.panel-title .panel-summary { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-transform: none; letter-spacing: 0; text-align: right; color: var(--dim); font-size: 11px; }
+.panel.folded { padding-top: 7px; padding-bottom: 7px; }
+.panel.folded > .panel-title { margin-bottom: 0; }
 
 .browser { display: flex; flex-direction: column; height: 100%; border-bottom: none; }
 .browser .filter { width: 100%; margin-bottom: 6px; }
@@ -147,6 +186,8 @@ input[type="number"], input:not([type]), select, .filter {
 .hint { color: var(--dim); padding: 6px 4px; }
 
 .histogram { width: 100%; height: 72px; display: block; border: 1px solid var(--line); border-radius: 3px; }
+.histogram-box { position: relative; }
+.histogram-note { position: absolute; top: 3px; right: 4px; padding: 0 5px; border-radius: 3px; background: rgba(5, 8, 12, 0.82); color: var(--amber); font: 10px var(--mono); }
 .hist-range { display: flex; justify-content: space-between; color: var(--dim); font: 11px var(--mono); margin: 2px 0 6px; }
 .slider { display: block; margin: 6px 0; }
 .slider span { display: block; color: var(--dim); font-size: 12px; }
@@ -218,7 +259,7 @@ select.on { border-color: var(--accent); color: var(--accent); }
 
 /* ── Live mode ─────────────────────────────────────────────────────────────── */
 .session { color: var(--dim); font: 12px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.app.live { grid-template: "top top" auto "left center" minmax(0, 1fr) "status status" auto / 260px minmax(0, 1fr); }
+.app.live { grid-template: "top top" auto "left center" minmax(0, 1fr) "status status" auto / 276px minmax(0, 1fr); }
 .app.live .left { display: flex; flex-direction: column; }
 .live-browser { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .live-browser .browser { flex: 1; min-height: 0; height: auto; }
@@ -354,14 +395,25 @@ ul.reports a:hover { text-decoration: underline; }
 .filter-slider { width: 100%; margin: 3px 0 0; accent-color: var(--accent); }
 .filter-slider.idle { accent-color: var(--dim); opacity: 0.7; }
 .filter-scale { display: flex; justify-content: space-between; color: var(--dim); font: 10px var(--mono); margin-bottom: 4px; }
-.filter-options { margin-top: 8px; }
+.filter-options { margin-top: 8px; flex-wrap: nowrap; }
+.filter-options .filters-toggle { width: 104px; padding-left: 0; padding-right: 0; text-align: center; } /* the three texts it takes */
+/* the presets of a filter hold on one line: the free field takes what is left */
+.buttons.presets { flex-wrap: nowrap; }
+.buttons.presets button { flex: none; padding: 3px 5px; }
+.buttons.presets .unit { flex: 1 1 0; min-width: 0; }
+.buttons.presets .unit input { width: 100%; min-width: 0; }
+/* one line kept under the filters, and two under the pixel size, whatever they say */
+.filter-note { min-height: 34px; }
+.apix-level { display: flex; flex-direction: column; }
+.apix-level span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.check.option { margin-top: 10px; }
 .field-label.inline { margin: 0 2px 0 0; }
 .scale .circle-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
 .scale .circle-row .unit input { width: 64px; }
 .profile-chart { display: block; width: 100%; height: auto; margin-top: 6px; background: var(--bg0); border: 1px solid var(--line); border-radius: 3px; }
 .profile-axis { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 4px; color: var(--dim); font: 10px var(--mono); }
 .profile-axis button { padding: 1px 7px; font-size: 11px; }
-.topbar .position { color: var(--dim); font: 12px var(--mono); padding: 0 4px; }
+.topbar .position { color: var(--dim); font: 12px var(--mono); padding: 0 4px; align-self: center; min-width: 58px; text-align: center; }
 
 /* the atlas of the reports */
 .atlas-choice { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin-top: 8px; font-size: 12px; }

@@ -1,6 +1,7 @@
 import type { DatasetInfoResponse, PlaneIndex, PlaneStats } from "../api/types";
 import type { HoverInfo } from "../viewer/ViewerCanvas";
 import { formatValue } from "./ContrastPanel";
+import { Panel } from "./Panel";
 
 const AXES: { key: keyof PlaneIndex; size: "t" | "c" | "z"; label: string }[] = [
   { key: "t", size: "t", label: "Frame" },
@@ -26,8 +27,7 @@ export function StackControls({ info, index, onChange, playing, onPlay, fps, onF
   if (!axes.length) return null;
   const canPlay = info.shape.t > 1 || info.shape.z > 1;
   return (
-    <section className="panel" data-testid="stack">
-      <div className="panel-title">Pile</div>
+    <Panel id="stack" title="Pile" summary={axes.map((a) => `${a.label.toLowerCase()} ${index[a.key] + 1} / ${info.shape[a.size]}`).join(" · ")}>
       {axes.map((a) => (
         <label key={a.key} className="slider">
           <span data-testid={`${a.key}-label`}>
@@ -51,7 +51,7 @@ export function StackControls({ info, index, onChange, playing, onPlay, fps, onF
           </label>
         </div>
       )}
-    </section>
+    </Panel>
   );
 }
 
@@ -78,8 +78,7 @@ export function InfoPanel({ response, stats }: InfoProps) {
   const s = info.shape;
   const dims = [`${s.x} × ${s.y}`, s.z > 1 && `Z ${s.z}`, s.t > 1 && `T ${s.t}`, s.c > 1 && `C ${s.c}`].filter(Boolean).join(" · ");
   return (
-    <section className="panel" data-testid="info">
-      <div className="panel-title">Fichier</div>
+    <Panel id="info" title="Fichier" summary={`${s.x} × ${s.y} · ${info.format.toUpperCase()}`}>
       <dl>
         <dt>Nom</dt>
         <dd title={response.path}>{file.name}</dd>
@@ -113,7 +112,7 @@ export function InfoPanel({ response, stats }: InfoProps) {
           ))}
         </ul>
       )}
-    </section>
+    </Panel>
   );
 }
 

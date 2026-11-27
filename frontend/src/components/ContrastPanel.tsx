@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import type { PlaneStats } from "../api/types";
 import type { DisplaySettings } from "../state/url";
 import { LUT_LABELS } from "../viewer/luts";
+import { Panel } from "./Panel";
 
 interface Props {
   stats: PlaneStats | null;
@@ -70,18 +71,21 @@ export function ContrastPanel({ stats, display, rgb, customLut, onChange, onLutF
   const setMax = (v: number) => onChange({ max: Math.max(v, display.min + span / STEPS), auto: false });
 
   return (
-    <section className="panel" data-testid="contrast">
-      <div className="panel-title">Contraste</div>
-      <canvas ref={canvasRef} className="histogram" width={256} height={72} data-testid="histogram" />
+    <Panel id="contrast" title="Contraste" summary={display.auto ? "automatique" : `${formatValue(display.min)} – ${formatValue(display.max)}`}>
+      {/* what comes and goes with a held filter slider lies over the histogram: it takes no
+          line of the panel, so nothing below it moves under the pointer */}
+      <div className="histogram-box">
+        <canvas ref={canvasRef} className="histogram" width={256} height={72} data-testid="histogram" />
+        {reducedBy > 1 && (
+          <span className="histogram-note" data-testid="stats-level" title="Pour suivre un filtre qui bouge, l'histogramme et la fenêtre automatique viennent de la vue d'ensemble filtrée">
+            vue réduite {reducedBy}×
+          </span>
+        )}
+      </div>
       <div className="hist-range">
         <span>{stats ? formatValue(stats.histogram.lo) : "—"}</span>
         <span>{stats ? formatValue(stats.histogram.hi) : "—"}</span>
       </div>
-      {reducedBy > 1 && (
-        <div className="note" data-testid="stats-level" title="Pour suivre un filtre qui bouge, l'histogramme et la fenêtre automatique viennent de la vue d'ensemble filtrée">
-          Histogramme de la vue réduite {reducedBy}×
-        </div>
-      )}
       <label className="slider">
         <span>Noir</span>
         <input type="range" min={0} max={STEPS} value={toSlider(display.min)} data-testid="min-slider"
@@ -127,6 +131,6 @@ export function ContrastPanel({ stats, display, rgb, customLut, onChange, onLutF
           </label>
         </div>
       )}
-    </section>
+    </Panel>
   );
 }

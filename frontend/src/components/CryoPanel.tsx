@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { api, isAbort } from "../api/client";
 import { NumberField } from "./NumberField";
+import { Panel } from "./Panel";
 import type { DatasetInfo, DirEntry, GainCheck, PicksResponse, ReaderOptions } from "../api/types";
 import {
   angstromToSlider,
@@ -131,7 +132,7 @@ function FilterControl({ kind, label, id, value, presets, apix, off, onCommit, o
         <span>{range[0]} Å</span>
         <span>{range[1]} Å</span>
       </div>
-      <div className="buttons tight">
+      <div className="buttons tight presets">
         <button className={value === null ? "on" : ""} data-testid={`${id}-off`} onClick={() => onCommit(null)}>Aucun</button>
         {presets.map((d) => (
           <button key={d} className={value === d ? "on" : ""} data-testid={`${id}-${d}`} onClick={() => onCommit(d)}>{d}</button>
@@ -381,34 +382,52 @@ export function CryoPanel({ path, etag, info, cryo, onChange, t, apix, problem, 
   const acquisition = info.metadata.acquisition as Record<string, unknown> | null | undefined;
   const namedGain = typeof acquisition?.eerGainReference === "string" ? acquisition.eerGainReference : null;
 
+  const summary = [
+    cryo.lowpass !== null && `passe-bas ${cryo.lowpass} Å`,
+    cryo.highpass !== null && `passe-haut ${cryo.highpass} Å`,
+    cryo.average > 1 && `moyenne de ${cryo.average} frames`,
+    cryo.gain && "gain",
+    cryo.picks && "pointés",
+  ].filter(Boolean).join(" · ");
+  // one line under the filters, always there: why they are not applied, or what they are
+  let filterNote: ReactNode;
+  if (problem) filterNote = <div className="note warn filter-note" data-testid="cryo-problem">{problem}</div>;
+  else if (!filtered) filterNote = <div className="note filter-note" data-testid="cryo-nofilter">{apix ? `Aucun filtre · Nyquist ${formatResolution(2 * apix)}` : "Aucun filtre"}</div>;
+  else if (apix) {
+    filterNote = (
+      <div className="note filter-note" data-testid="cryo-filter">
+        {cryo.filtersOff ? "Filtres coupés (L pour les rallumer)" : `${cryo.sharp ? "Filtre net (Butterworth)" : "Filtre gaussien"}, gain ½ à la coupure`} · Nyquist {formatResolution(2 * apix)}
+      </div>
+    );
+  } else filterNote = <div className="note filter-note" />;
+
   return (
-    <section className="panel" data-testid="cryo">
-      <div className="panel-title">Cryo</div>
+    <Panel id="cryo" title="Cryo" summary={summary || "aucun traitement"}>
+      <div className="buttons tight">
+        <button className={cryo.spectrum ? "on" : ""} data-testid="spectrum-toggle" title="Spectre de puissance de l'image, à côté d'elle : anneaux de Thon, glace, défocus (P)"
+          onClick={() => onChange({ spectrum: !cryo.spectrum })}>Spectre de puissance</button>
+      </div>
 
       <FilterControl kind="lowpass" label="Passe-bas" id="lp" value={cryo.lowpass} presets={LOWPASS_PRESETS} apix={apix}
         off={cryo.filtersOff} onCommit={(v) => onChange({ lowpass: v, filtersOff: false })} onAdjust={onAdjust} />
       <FilterControl kind="highpass" label="Passe-haut" id="hp" value={cryo.highpass} presets={HIGHPASS_PRESETS} apix={apix}
         off={cryo.filtersOff} onCommit={(v) => onChange({ highpass: v, filtersOff: false })} onAdjust={onAdjust} />
-      {filtered && (
-        <div className="buttons tight filter-options">
-          <button className={cryo.filtersOff ? "" : "on"} data-testid="filters-on" title="Voir l'image avec ou sans les filtres, sans perdre leurs réglages (L)"
-            onClick={() => onChange({ filtersOff: !cryo.filtersOff })}>{cryo.filtersOff ? "Filtres coupés" : "Filtres actifs"}</button>
-          <span className="spacer" />
-          <span className="field-label inline">Profil</span>
-          <button className={cryo.sharp ? "" : "on"} data-testid="filter-soft"
-            title="Gaussien : doux, sans oscillations ; à 20 Å, il garde 74 % à 30 Å et laisse 29 % à 15 Å"
-            onClick={() => onChange({ sharp: false })}>Doux</button>
-          <button className={cryo.sharp ? "on" : ""} data-testid="filter-sharp"
-            title="Butterworth d'ordre 4 : plat jusqu'près de la coupure, puis raide ; à 20 Å, il garde 96 % à 30 Å et laisse 9 % à 15 Å. Oscille un peu près des bords francs"
-            onClick={() => onChange({ sharp: true })}>Net</button>
-        </div>
-      )}
-      {problem && <div className="warn note" data-testid="cryo-problem">{problem}</div>}
-      {!problem && apix && filtered && (
-        <div className="note" data-testid="cryo-filter">
-          {cryo.filtersOff ? "Filtres coupés (L pour les rallumer)" : `${cryo.sharp ? "Filtre net (Butterworth)" : "Filtre gaussien"}, gain ½ à la coupure`} · Nyquist {formatResolution(2 * apix)}
-        </div>
-      )}
+      {/* always there, greyed without a filter: a first filter must not push the panel down
+          under the slider that is being moved */}
+      <div className="buttons tight filter-options">
+        <button className={`filters-toggle${filtered && !cryo.filtersOff ? " on" : ""}`} disabled={!filtered} data-testid="filters-on"
+          title="Voir l'image avec ou sans les filtres, sans perdre leurs réglages (L)"
+          onClick={() => onChange({ filtersOff: !cryo.filtersOff })}>{!filtered ? "Sans filtre" : cryo.filtersOff ? "Filtres coupés" : "Filtres actifs"}</button>
+        <span className="spacer" />
+        <span className="field-label inline">Profil</span>
+        <button className={cryo.sharp ? "" : "on"} data-testid="filter-soft"
+          title="Gaussien : doux, sans oscillations ; à 20 Å, il garde 74 % à 30 Å et laisse 29 % à 15 Å"
+          onClick={() => onChange({ sharp: false })}>Doux</button>
+        <button className={cryo.sharp ? "on" : ""} data-testid="filter-sharp"
+          title="Butterworth d'ordre 4 : plat jusqu'près de la coupure, puis raide ; à 20 Å, il garde 96 % à 30 Å et laisse 9 % à 15 Å. Oscille un peu près des bords francs"
+          onClick={() => onChange({ sharp: true })}>Net</button>
+      </div>
+      {filterNote}
 
       {frames > 1 && (
         <>
@@ -448,18 +467,14 @@ export function CryoPanel({ path, etag, info, cryo, onChange, t, apix, problem, 
         </>
       )}
 
-      <label className="check" title="Les vues réduites (image entière, zoom arrière) gardent les basses fréquences de la transformée de Fourier au lieu de moyenner des blocs de pixels : aucun repliement, et les détails plus gros que le nouveau pixel gardent tout leur contraste. Une transformée par plan : plus lent. Avec un filtre, les vues réduites passent toujours par Fourier.">
+      <GainSection path={path} etag={etag} options={options} cryo={cryo} onChange={onChange} named={namedGain} />
+      <PicksSection path={path} width={info.shape.x} cryo={cryo} onChange={onChange} picks={picks} failure={picksError} />
+
+      <label className="check option" title="Les vues réduites (image entière, zoom arrière) gardent les basses fréquences de la transformée de Fourier au lieu de moyenner des blocs de pixels : aucun repliement, et les détails plus gros que le nouveau pixel gardent tout leur contraste. Une transformée par plan : plus lent. Avec un filtre, les vues réduites passent toujours par Fourier.">
         <input type="checkbox" checked={cryo.fourierBin} data-testid="fourier-bin" onChange={(e) => onChange({ fourierBin: e.target.checked })} />
         Réduction dans Fourier
       </label>
 
-      <GainSection path={path} etag={etag} options={options} cryo={cryo} onChange={onChange} named={namedGain} />
-      <PicksSection path={path} width={info.shape.x} cryo={cryo} onChange={onChange} picks={picks} failure={picksError} />
-
-      <div className="buttons">
-        <button className={cryo.spectrum ? "on" : ""} data-testid="spectrum-toggle" title="Spectre de puissance (P)"
-          onClick={() => onChange({ spectrum: !cryo.spectrum })}>Spectre de puissance</button>
-      </div>
-    </section>
+    </Panel>
   );
 }
