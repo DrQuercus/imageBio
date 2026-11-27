@@ -221,6 +221,8 @@ Ils sont appliqués par le serveur au plan en pleine résolution, toujours dans 
 
 Un lecteur est choisi par l'extension et par le contenu : un TIFF nommé `.mrc` est ouvert comme un TIFF.
 
+Un TIFF **non compressé qui déclare un prédicteur** (différences entre pixels voisins) est lu tel qu'il est enregistré, et le fichier porte un avertissement. C'est ce que font libtiff et ImageJ, et `tifffile` depuis sa version 2026.11.12 ; les versions d'avant défaisaient la différence. La règle est dans le lecteur (`_stored_as_pixels`) pour que l'image ne dépende pas de la version de `tifffile` installée. Compressées, les données gardent leur prédicteur.
+
 ## Organisation du code
 
 ```
