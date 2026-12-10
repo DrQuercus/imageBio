@@ -10,7 +10,9 @@ Settings come from a TOML file (``imagebio serve --config imagebio.toml``)::
     #                         # network itself is private to the proxy (e.g. a container network)
 
     [auth]
-    mode = "proxy"                  # "none" (local use, loopback only) or "proxy"
+    mode = "proxy"                  # "none" (local use, loopback only), "proxy" (an
+                                    # authenticating reverse proxy in front) or "accounts"
+                                    # (imageBio keeps names and passwords itself: ADR 017)
     user_header = "X-Forwarded-User"
     groups_header = "X-Forwarded-Groups"
 
@@ -85,7 +87,10 @@ _SIZE_FACTORS: Final[Mapping[str, int]] = {
     "kib": 2**10, "mib": 2**20, "gib": 2**30, "tib": 2**40,
 }  # fmt: skip
 
-AuthMode = Literal["none", "proxy"]
+AuthMode = Literal["none", "proxy", "accounts"]
+#: The name of a built-in account (``auth.mode = "accounts"``): lower-case, so that "Alice" and
+#: "alice" are one person; nothing a file name, a log line or a header could be confused by.
+ACCOUNT_NAME_RE: Final = re.compile(r"[a-z0-9][a-z0-9._@-]{0,63}")
 #: What a microscope parameter may be: accelerating voltage (kV), spherical aberration (mm),
 #: amplitude contrast (fraction).
 MICROSCOPE_BOUNDS: Final[Mapping[str, tuple[float, float]]] = {
@@ -432,8 +437,8 @@ class Settings:
             raise ConfigError("alert channel names must be unique")
         if self.smtp is None and any(c.kind == "email" for c in self.alert_channels):
             raise ConfigError("an alert channel of kind 'email' needs [alerts.smtp]")
-        if self.auth_mode not in ("none", "proxy"):
-            raise ConfigError(f"auth.mode must be 'none' or 'proxy', got {self.auth_mode!r}")
+        if self.auth_mode not in ("none", "proxy", "accounts"):
+            raise ConfigError(f"auth.mode must be 'none', 'proxy' or 'accounts', got {self.auth_mode!r}")
         if not 0 <= self.port <= 65535:
             raise ConfigError(f"invalid port {self.port!r}")
         if self.plane_cache_bytes < 0 or self.max_open_datasets < 1 or self.max_response_pixels < 1:
@@ -452,12 +457,25 @@ class Settings:
             raise ConfigError("live.min_stable must be between 1 and 3600 seconds")
         # Without authentication, only loopback is acceptable. In "proxy" mode the identity
         # headers are trusted, so the reverse proxy must be the only possible client: loopback,
-        # or a network private to the proxy that the operator explicitly vouches for.
-        if not is_loopback_host(self.host) and not (self.auth_mode == "proxy" and self.trust_network):
+        # or a network private to the proxy that the operator explicitly vouches for. With its
+        # own accounts the server asks everybody who they are, and may be reached directly.
+        reachable = self.auth_mode == "accounts" or (self.auth_mode == "proxy" and self.trust_network)
+        if not is_loopback_host(self.host) and not reachable:
             raise ConfigError(
                 f"refusing to listen on {self.host}: bind to a loopback address (127.0.0.1) behind an "
-                "authenticating reverse proxy, or set auth.mode = 'proxy' and server.trust_network = true "
-                "when only the proxy can reach this address"
+                "authenticating reverse proxy, set auth.mode = 'proxy' and server.trust_network = true "
+                "when only the proxy can reach this address, or set auth.mode = 'accounts' for imageBio "
+                "to ask for a name and a password itself"
+            )
+        if self.auth_mode == "accounts" and not all(map(ACCOUNT_NAME_RE.fullmatch, self.admins)):
+            raise ConfigError(
+                "auth.admins: with auth.mode = 'accounts' a name has 1 to 64 lower-case letters, "
+                "digits, '.', '_', '-' or '@', and starts with a letter or a digit"
+            )
+        if self.auth_mode == "accounts" and self.admin_groups:
+            raise ConfigError(
+                "auth.admin_groups are groups a proxy gives: with auth.mode = 'accounts', name the "
+                "administrators in auth.admins"
             )
         if self.trust_network and self.auth_mode != "proxy":
             raise ConfigError("server.trust_network requires auth.mode = 'proxy'")

@@ -1,4 +1,5 @@
-"""Command line: ``imagebio serve``, ``info``, ``simulate``, ``backup`` and ``restore``."""
+"""Command line: ``imagebio serve``, ``info``, ``simulate``, ``backup``, ``restore`` and
+``account`` (the built-in accounts: the first administrator is made here, ADR 017)."""
 
 from __future__ import annotations
 
@@ -9,15 +10,16 @@ import sqlite3
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from imagebio import __version__
 from imagebio.api.security import PROXY_SECRET_VARIABLE
-from imagebio.core.config import AlertChannel, ConfigError, Settings
+from imagebio.core.config import AlertChannel, ConfigError, Settings, is_loopback_host
 from imagebio.core.errors import ImageBioError
 from imagebio.live.index import IndexVersionError, hold_state_dir
 
 
-def _parser() -> argparse.ArgumentParser:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="imagebio", description="imageBio backend")
     parser.add_argument("--version", action="version", version=f"imagebio {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -80,7 +82,132 @@ def _parser() -> argparse.ArgumentParser:
     restore.add_argument(
         "--force", action="store_true", help="replace the index that is there (it is kept aside)"
     )
+    account = sub.add_parser(
+        "account",
+        help="with auth.mode = 'accounts': make an account or give it a password, remove one, list them",
+    )
+    actions = account.add_subparsers(dest="action", required=True)
+    made = actions.add_parser("set", help="make an account, or give an existing one another password")
+    made.add_argument("name")
+    made.add_argument(
+        "--admin", action="store_true", help="also make it an administrator (the settings page)"
+    )
+    made.add_argument(
+        "--temporary",
+        action="store_true",
+        help="the password must be changed at the first sign-in (when it is given to somebody else)",
+    )
+    made.add_argument(
+        "--password-stdin",
+        action="store_true",
+        help="read the password from the first line of the standard input instead of asking for it",
+    )
+    removed = actions.add_parser("remove", help="remove an account, its sessions and its personal keys")
+    removed.add_argument("name")
+    listed = actions.add_parser("list", help="list the accounts")
+    for action in (made, removed, listed):
+        action.add_argument("--config", metavar="FILE", required=True, help="configuration of the server")
     return parser
+
+
+def _password(args: argparse.Namespace) -> str:
+    if args.password_stdin:
+        return sys.stdin.readline().rstrip("\r\n")
+    import getpass
+
+    first = getpass.getpass("Password: ")
+    if getpass.getpass("Again: ") != first:
+        raise ConfigError("the two passwords differ")
+    return first
+
+
+def _account(args: argparse.Namespace) -> int:
+    """Accounts are changed in the files of the state directory, under the same locks as a
+    server: one that runs sees the change within a second."""
+    from imagebio.admin.accounts import AccountStore, normal_name
+    from imagebio.admin.keys import KeyStore
+    from imagebio.admin.store import SettingsStore
+
+    settings = Settings.load(args.config)
+    if settings.auth_mode != "accounts":
+        raise ConfigError("auth.mode is not 'accounts' in this configuration: it keeps no account")
+    state = settings.live_state_dir
+    accounts = AccountStore(state)
+    if args.action == "list":
+        rows = accounts.accounts()
+        store = SettingsStore(settings)
+        for row in rows:
+            notes = [
+                "administrator" if store.is_admin(row["name"], frozenset()) else "",
+                "password to change at the first sign-in" if row["temporary"] else "",
+            ]
+            print("  ".join([row["name"], *[n for n in notes if n]]))
+        print(f"{len(rows)} account(s)")
+        return 0
+    state.mkdir(parents=True, exist_ok=True)
+    if hasattr(os, "geteuid") and os.stat(state).st_uid != os.geteuid():
+        # files made here would belong to this account, and the server could not read them
+        raise ConfigError(
+            "the state directory belongs to another account: run this command as the account "
+            "of the server (for example: sudo -u imagebio imagebio account ...)"
+        )
+    name = normal_name(args.name)
+    if name is None:
+        accounts.check(args.name, "")  # says what a name is
+        raise ConfigError("invalid name")
+    keys, store = KeyStore(state), SettingsStore(settings)
+    if args.action == "remove":
+        revoked = keys.revoke_all(name)
+        removed = accounts.remove(name)
+        if not removed and not revoked and not store.given(name):
+            raise ConfigError(f"no account named {name}")
+        store.forget_account(name, by="command line")
+        store.note("command line", f"compte {name} : supprimé")
+        print(f"account {name} removed")
+        return 0
+    password = _password(args)
+    accounts.check(name, password)
+    existed = accounts.has(name)
+    keys.revoke_all(name)  # first: a key must not outlive the password it was made under
+    accounts.set_password(name, password, temporary=args.temporary)
+    if args.admin and not store.is_admin(name, frozenset()):
+        store.set_account(name, sorted(store.groups_of(name)), True, by="command line", version=store.version)
+    store.note("command line", f"compte {name} : " + ("mot de passe donné" if existed else "compte créé"))
+    role = " (administrator)" if store.is_admin(name, frozenset()) else ""
+    print(f"account {name}{role}: " + ("password changed, its sessions are closed" if existed else "made"))
+    return 0
+
+
+def server_options(settings: Settings) -> dict[str, Any]:
+    """How uvicorn serves ``settings``. With built-in accounts nothing stands between the
+    browsers and the server: what a request says of where it comes from (``X-Forwarded-For``,
+    ``X-Forwarded-Proto``) is not believed, whoever sends it. Any program of this computer
+    could otherwise make its attempts in the name of another address."""
+    return {
+        "host": settings.host,
+        "port": settings.port,
+        "log_level": "info",
+        "server_header": False,
+        "proxy_headers": settings.auth_mode != "accounts",
+    }
+
+
+def startup_notes(settings: Settings, accounts: Any, config: str | None) -> list[str]:
+    """What the person who starts the server is told, with built-in accounts."""
+    if accounts is None:
+        return []
+    notes = []
+    if not accounts.accounts():
+        notes.append(
+            "no account yet, nobody can sign in: make the first one with\n"
+            "    imagebio account set NAME --admin" + (f" --config {config}" if config else "")
+        )
+    if not is_loopback_host(settings.host) and not settings.allowed_hosts:
+        notes.append(
+            "server.allowed_hosts is not set: requests are answered under any name. Give the names "
+            "and addresses people type to reach this server, and the others are refused."
+        )
+    return notes
 
 
 def _settings(args: argparse.Namespace) -> Settings:
@@ -141,10 +268,12 @@ def _simulate(args: argparse.Namespace) -> int:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
+    args = build_parser().parse_args(argv)
     if args.command == "simulate":
         return _simulate(args)
     try:
+        if args.command == "account":
+            return _account(args)
         if args.command in ("backup", "restore"):
             from imagebio.live import backup as backups
 
@@ -204,7 +333,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         auth += " with" if os.environ.get(PROXY_SECRET_VARIABLE) else " without"
         auth += " a shared secret"
     print(f"imageBio {__version__} on http://{settings.host}:{settings.port}  (auth: {auth}; roots: {roots})")
-    uvicorn.run(app, host=settings.host, port=settings.port, log_level="info", server_header=False)
+    for note in startup_notes(settings, app.state.accounts, args.config):
+        print(f"imagebio: {note}")
+    uvicorn.run(app, **server_options(settings))
     if state_lock is not None:
         state_lock.close()
     return 0

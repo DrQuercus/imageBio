@@ -43,6 +43,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from imagebio import __version__
+from imagebio.admin.accounts import AccountStore
 from imagebio.admin.keys import KeyStore
 from imagebio.admin.store import SettingsStore
 from imagebio.api.admin import register_admin_routes
@@ -55,6 +56,7 @@ from imagebio.api.security import (
     SecurityMiddleware,
     current_user,
 )
+from imagebio.api.session import Attempts, register_session_routes
 from imagebio.core.cache import options_key
 from imagebio.core.config import ConfigError, Settings
 from imagebio.core.errors import ImageBioError, InvalidRequestError
@@ -222,6 +224,10 @@ def create_app(
     app.state.store = store
     keys = KeyStore(settings.live_state_dir)
     app.state.keys = keys
+    # names, passwords and sessions, when nothing in front asks who people are (ADR 017)
+    accounts = AccountStore(settings.live_state_dir) if settings.auth_mode == "accounts" else None
+    app.state.accounts = accounts
+    app.state.attempts = Attempts()
     metrics_token = os.environ.get(TOKEN_VARIABLE) or None
     proxy_secret = os.environ.get(PROXY_SECRET_VARIABLE) or None
     if proxy_secret is not None and settings.auth_mode == "proxy" and len(proxy_secret) < MIN_PROXY_SECRET:
@@ -345,7 +351,7 @@ def create_app(
         whether they administer the server, and the data roots they read."""
         _check_query(request, frozenset())
         user = current_user(request, settings)
-        given = store.groups_of(user.name) if settings.auth_mode == "proxy" else frozenset()
+        given = store.groups_of(user.name) if settings.auth_mode != "none" else frozenset()
         return {
             "user": user.name,
             "groups": sorted(user.groups),
@@ -704,8 +710,9 @@ def create_app(
         )
 
     register_live_routes(app, settings, roots, live)
-    register_admin_routes(app, settings, store, live, keys)
+    register_admin_routes(app, settings, store, live, keys, accounts)
     register_key_routes(app, settings, keys)
+    register_session_routes(app, settings, accounts, app.state.attempts, keys)
 
     # ── web interface ────────────────────────────────────────────────────────
     index = static_dir / "index.html" if static_dir else None

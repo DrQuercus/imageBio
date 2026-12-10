@@ -138,3 +138,179 @@ def test_simulate_writes_a_session_a_scanner_understands(tmp_path, capsys):
         assert m.data.shape == (6, 32, 32)
     for bad in (["--rate", "0"], ["--size", "8"], ["--count", "-1"]):
         assert cli.main(["simulate", str(tmp_path / "x"), *bad]) == 2
+
+
+# ── built-in accounts (ADR 017) ──────────────────────────────────────────────
+@pytest.fixture
+def accounts_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    from imagebio.admin import accounts
+
+    monkeypatch.setattr(accounts, "_COST", {"n": 2**14, "r": 8, "p": 1})
+    (tmp_path / "data").mkdir()
+    cfg = tmp_path / "imagebio.toml"
+    cfg.write_text(
+        '[server]\nhost = "0.0.0.0"\n[auth]\nmode = "accounts"\n'
+        f'[live]\nstate_dir = "{tmp_path / "state"}"\n[[roots]]\nname = "lab"\npath = "{tmp_path / "data"}"\n'
+    )
+    return cfg
+
+
+def typed(monkeypatch: pytest.MonkeyPatch, *lines: str) -> None:
+    import io
+
+    monkeypatch.setattr("sys.stdin", io.StringIO("".join(line + "\n" for line in lines)))
+
+
+def account(cfg: Path, *args: str) -> int:
+    return cli.main(["account", *args, "--config", str(cfg)])
+
+
+def served(cfg: Path) -> Any:
+    from fastapi.testclient import TestClient
+
+    from imagebio.api.app import create_app
+    from imagebio.core.config import Settings
+
+    return TestClient(create_app(Settings.load(cfg)), base_url="http://localhost")
+
+
+def sign_in(client: Any, user: str, password: str) -> Any:
+    return client.post("/api/session", json={"user": user, "password": password})
+
+
+def test_account_makes_the_first_administrator(
+    accounts_config: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    typed(monkeypatch, "correct horse battery")
+    assert account(accounts_config, "set", "Louis", "--admin", "--password-stdin") == 0
+    assert "account louis (administrator): made" in capsys.readouterr().out
+    kept = tmp_path / "state" / "accounts.json"
+    assert kept.stat().st_mode & 0o777 == 0o600 and "correct horse" not in kept.read_text()
+    with served(accounts_config) as client:
+        assert sign_in(client, "louis", "correct horse battery").json() == {
+            "user": "louis",
+            "temporary": False,
+        }
+        me = client.get("/api/me").json()
+        assert me["admin"] is True and [r["name"] for r in me["roots"]] == ["lab"]
+        assert any("louis" in line["what"] for line in client.get("/api/admin/log").json()["entries"])
+        # a server that runs sees what the command line does next, without a restart
+        typed(monkeypatch, "given to marie for now")
+        assert account(accounts_config, "set", "marie", "--temporary", "--password-stdin") == 0
+        other = served(accounts_config)
+        assert sign_in(other, "marie", "given to marie for now").json()["temporary"] is True
+    assert account(accounts_config, "list") == 0
+    out = capsys.readouterr().out
+    assert "louis  administrator" in out and "marie  password to change at the first sign-in" in out
+    assert "2 account(s)" in out and "correct horse" not in out
+
+
+def test_account_set_ends_the_sessions_and_the_keys_and_remove_takes_all(
+    accounts_config: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    typed(monkeypatch, "correct horse battery")
+    assert account(accounts_config, "set", "louis", "--admin", "--password-stdin") == 0
+    with served(accounts_config) as client:
+        assert sign_in(client, "louis", "correct horse battery").status_code == 200
+        key = client.post("/api/me/keys", json={"name": "script", "days": 7}).json()["key"]
+        typed(monkeypatch, "another long password")
+        assert account(accounts_config, "set", "louis", "--password-stdin") == 0
+        assert "password changed, its sessions are closed" in capsys.readouterr().out
+        client.app.state.accounts._looked_at = 0.0
+        assert client.get("/api/me").status_code == 401
+        fresh = served(accounts_config)
+        assert fresh.get("/api/me", headers={"Authorization": f"Bearer {key}"}).status_code == 401
+        assert sign_in(fresh, "louis", "another long password").json()["user"] == "louis"
+        assert fresh.get("/api/me").json()["admin"] is True  # the role stays
+    assert account(accounts_config, "remove", "louis") == 0
+    assert account(accounts_config, "remove", "louis") == 2
+    assert "no account named louis" in capsys.readouterr().err
+    assert account(accounts_config, "list") == 0 and "0 account(s)" in capsys.readouterr().out
+
+
+def test_account_refuses_what_would_not_work(
+    accounts_config: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    for name, password, said in (
+        ("louis", "short", "a password has 10 to 256 characters"),
+        ("lou is", "correct horse battery", "a name has 1 to 64"),
+        ("louis-dupont", "Louis-Dupont", "a password is not the name"),
+    ):
+        typed(monkeypatch, password)
+        assert account(accounts_config, "set", name, "--password-stdin") == 2
+        assert said in capsys.readouterr().err
+    answers = iter(["correct horse battery", "correct horse batterx"])
+    monkeypatch.setattr("getpass.getpass", lambda prompt: next(answers))
+    assert account(accounts_config, "set", "louis") == 2  # typed twice, not the same
+    assert "the two passwords differ" in capsys.readouterr().err
+    assert not (tmp_path / "state" / "accounts.json").exists()
+    proxy = tmp_path / "proxy.toml"
+    proxy.write_text(f'[auth]\nmode = "proxy"\n[live]\nstate_dir = "{tmp_path / "state"}"\n')
+    typed(monkeypatch, "correct horse battery")
+    assert account(proxy, "set", "louis", "--password-stdin") == 2
+    assert "auth.mode is not 'accounts'" in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        cli.main(["account", "list"])  # which server? the configuration says
+
+
+def test_account_is_run_as_the_account_of_the_server(
+    accounts_config: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    """Run as root, it would make files the server cannot read."""
+    (tmp_path / "state").mkdir()
+    monkeypatch.setattr("os.geteuid", lambda: (tmp_path / "state").stat().st_uid + 1)
+    typed(monkeypatch, "correct horse battery")
+    assert account(accounts_config, "set", "louis", "--admin", "--password-stdin") == 2
+    assert "belongs to another account" in capsys.readouterr().err
+    assert not (tmp_path / "state" / "accounts.json").exists()
+    assert account(accounts_config, "list") == 0  # reading harms nothing
+
+
+def test_serve_says_when_nobody_can_sign_in_yet(
+    accounts_config: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    monkeypatch.setattr("uvicorn.run", lambda app, **kw: None)
+    assert cli.main(["serve", "--config", str(accounts_config)]) == 0
+    out = capsys.readouterr().out
+    assert "auth: accounts" in out and "http://0.0.0.0:8000" in out
+    assert f"imagebio account set NAME --admin --config {accounts_config}" in out
+    typed(monkeypatch, "correct horse battery")
+    assert account(accounts_config, "set", "louis", "--admin", "--password-stdin") == 0
+    capsys.readouterr()
+    assert cli.main(["serve", "--config", str(accounts_config)]) == 0
+    assert "imagebio account set" not in capsys.readouterr().out
+
+
+def test_serve_says_when_it_answers_under_any_name(
+    accounts_config: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    monkeypatch.setattr("uvicorn.run", lambda app, **kw: None)
+    assert cli.main(["serve", "--config", str(accounts_config)]) == 0
+    assert "server.allowed_hosts is not set" in capsys.readouterr().out  # reachable from the network
+    alone = accounts_config.with_name("alone.toml")
+    alone.write_text(accounts_config.read_text().replace('host = "0.0.0.0"', 'host = "127.0.0.1"'))
+    assert cli.main(["serve", "--config", str(alone)]) == 0
+    assert "allowed_hosts" not in capsys.readouterr().out  # this computer only: nothing to say
+    named = accounts_config.with_name("named.toml")
+    named.write_text(
+        accounts_config.read_text().replace("[server]", '[server]\nallowed_hosts = ["imagebio.lab"]', 1)
+    )
+    assert cli.main(["serve", "--config", str(named)]) == 0
+    assert "allowed_hosts is not set" not in capsys.readouterr().out
+
+
+def test_with_its_own_accounts_the_server_believes_no_forwarded_header(
+    accounts_config: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    calls: list[dict[str, Any]] = []
+    monkeypatch.setattr("uvicorn.run", lambda app, **kw: calls.append(kw))
+    assert cli.main(["serve", "--config", str(accounts_config)]) == 0
+    assert calls[0]["proxy_headers"] is False
+    (tmp_path / "data2").mkdir()
+    proxy = tmp_path / "proxy.toml"
+    proxy.write_text(
+        f'[auth]\nmode = "proxy"\n[live]\nstate_dir = "{tmp_path / "s2"}"\n'
+        f'[[roots]]\nname = "lab"\npath = "{tmp_path / "data2"}"\n'
+    )
+    assert cli.main(["serve", "--config", str(proxy)]) == 0
+    assert calls[1]["proxy_headers"] is True  # behind its proxy, the proxy says who asked

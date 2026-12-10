@@ -37,6 +37,26 @@ def test_loopback_only_unless_private_proxy_network():
     assert Settings(host="0.0.0.0", auth_mode="proxy", trust_network=True).host == "0.0.0.0"
 
 
+def test_with_its_own_accounts_the_server_may_be_reached_directly(tmp_path: Path):
+    """``auth.mode = "accounts"`` (ADR 017): imageBio asks everybody who they are itself."""
+    assert Settings(host="0.0.0.0", auth_mode="accounts").host == "0.0.0.0"
+    assert Settings(auth_mode="accounts", admins=frozenset({"louis", "a.b_c-d@lab"})).admins
+    with pytest.raises(ConfigError, match="trust_network requires"):
+        Settings(host="0.0.0.0", auth_mode="accounts", trust_network=True)  # there is no proxy to trust
+    with pytest.raises(ConfigError, match="admin_groups are groups a proxy gives"):
+        Settings(auth_mode="accounts", admin_groups=frozenset({"staff"}))
+    for name in ("Louis", "louis dupont", "", "x" * 65):  # never the name of an account: a role nobody gets
+        with pytest.raises(ConfigError, match=r"auth\.admins"):
+            Settings(auth_mode="accounts", admins=frozenset({name}))
+    assert Settings(auth_mode="proxy", admins=frozenset({"Louis Dupont"})).admins  # a proxy names as it likes
+    with pytest.raises(ConfigError, match="'none', 'proxy' or 'accounts'"):
+        Settings(auth_mode="password")  # type: ignore[arg-type]
+    cfg = tmp_path / "imagebio.toml"
+    cfg.write_text('[server]\nhost = "0.0.0.0"\n[auth]\nmode = "accounts"\nadmins = ["louis"]\n')
+    loaded = Settings.load(cfg)
+    assert (loaded.auth_mode, loaded.host, loaded.admins) == ("accounts", "0.0.0.0", frozenset({"louis"}))
+
+
 def test_local_mode_names_roots_after_directories(tmp_path: Path):
     (tmp_path / "a" / "data").mkdir(parents=True)
     (tmp_path / "b" / "data").mkdir(parents=True)

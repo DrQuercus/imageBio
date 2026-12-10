@@ -18,12 +18,13 @@ from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
 
 from imagebio import __version__
+from imagebio.admin.accounts import AccountStore, normal_name
 from imagebio.admin.keys import KeyStore
 from imagebio.admin.store import SECTIONS, SettingsStore
 from imagebio.api.metrics import TOKEN_VARIABLE
 from imagebio.api.security import PROXY_SECRET_VARIABLE, current_user
 from imagebio.core.config import Settings
-from imagebio.core.errors import AccessDeniedError, ImageBioError, InvalidRequestError
+from imagebio.core.errors import AccessDeniedError, ImageBioError, InvalidRequestError, NotFoundError
 from imagebio.fs.roots import User
 from imagebio.live.service import LiveService
 
@@ -136,8 +137,15 @@ def configuration(settings: Settings) -> dict[str, Any]:
 
 
 def register_admin_routes(
-    app: FastAPI, settings: Settings, store: SettingsStore, live: LiveService, keys: KeyStore
+    app: FastAPI,
+    settings: Settings,
+    store: SettingsStore,
+    live: LiveService,
+    keys: KeyStore,
+    accounts: AccountStore | None = None,
 ) -> None:
+    """``accounts`` is None unless ``auth.mode`` is "accounts"."""
+
     def administrator(request: Request) -> User:
         user = current_user(request, settings)
         if not user.admin:
@@ -147,12 +155,18 @@ def register_admin_routes(
     def state() -> dict[str, Any]:
         sections = store.sections()
         counts = keys.counts()
-        accounts = store.accounts(also=[*live.watch_users(), *counts])
-        for account in accounts:
+        own = {a["name"]: a for a in accounts.accounts()} if accounts is not None else {}
+        rows = store.accounts(also=[*live.watch_users(), *counts, *own])
+        for account in rows:
             account["keys"] = counts.get(account["name"], 0)
+            if accounts is not None:  # who can sign in, and whether with a password to change
+                mine = own.get(account["name"])
+                account["password"] = mine is not None
+                account["temporary"] = bool(mine and mine["temporary"])
+                account["sessions"] = mine["sessions"] if mine else 0
         groups = sorted(
             {g for r in sections["roots"]["value"] for g in r["groups"]}
-            | {g for a in accounts for g in a["groups"] + a["proxy_groups"]}
+            | {g for a in rows for g in a["groups"] + a["proxy_groups"]}
         )
         updated_at, updated_by = store.updated()
         return {
@@ -161,7 +175,7 @@ def register_admin_routes(
             "updated_by": updated_by,
             "sections": sections,
             "root_parents": store.root_parents(),
-            "accounts": accounts,
+            "accounts": rows,
             "groups": groups,
             "configuration": configuration(settings),
         }
@@ -203,6 +217,10 @@ def register_admin_routes(
         name, groups, admin = body["name"], body["groups"], body["admin"]
         if not isinstance(name, str) or not isinstance(groups, list) or not isinstance(admin, bool):
             raise InvalidRequestError("name is text, groups a list of names, admin true or false")
+        if accounts is not None and normal_name(name) != name:
+            raise InvalidRequestError(
+                "an account is named in lower-case letters, digits, '.', '_', '-' or '@'"
+            )
         await run_in_threadpool(
             store.set_account, name, groups, admin, by=user.name, version=_version(body["version"])
         )
@@ -217,6 +235,60 @@ def register_admin_routes(
         """Take back the groups and the role given here (those of the proxy and of the file stay)."""
         user = administrator(request)
         await run_in_threadpool(store.remove_account, name, by=user.name, version=version)
+        return _json(await run_in_threadpool(state))
+
+    def built_in() -> AccountStore:
+        if accounts is None:
+            raise InvalidRequestError("this server keeps no password: accounts are those of the proxy")
+        return accounts
+
+    def not_of_the_file(name: object) -> None:
+        """Who the configuration file names administrator is out of reach of the page: an
+        administrator made in the page must not be able to take that account over."""
+        if name in settings.admins:
+            raise AccessDeniedError(
+                "an administrator named in the configuration file gets a password on the command line"
+            )
+
+    @app.put("/api/admin/passwords")
+    async def admin_password_set(request: Request) -> Response:
+        """Make an account, or give one another password: ``{"name", "password"}``. The
+        password is a temporary one: it opens nothing but the choice of one's own. The
+        sessions of the account end and its personal keys are revoked."""
+        user = administrator(request)
+        kept = built_in()
+        body = await json_body(request)
+        if set(body) != {"name", "password"}:
+            raise InvalidRequestError("expected {name, password}")
+        name, password = body["name"], body["password"]
+        not_of_the_file(name)
+        kept.check(name, password)
+        if name == user.name:
+            raise InvalidRequestError("one's own password is changed with the current one")
+        existed = await run_in_threadpool(kept.has, name)
+        await run_in_threadpool(keys.revoke_all, name)  # first: a key must not outlive the password
+        await run_in_threadpool(lambda: kept.set_password(name, password, temporary=True))
+        what = "mot de passe provisoire donné" if existed else "compte créé (mot de passe provisoire)"
+        await run_in_threadpool(store.note, user.name, f"compte {name} : {what}")
+        return _json(await run_in_threadpool(state))
+
+    @app.delete("/api/admin/passwords")
+    async def admin_password_remove(
+        request: Request, name: str = Query(..., min_length=1, max_length=256)
+    ) -> Response:
+        """Remove an account: its password, its sessions, its personal keys, and the groups and
+        role given here. Asked again after a failure half-way, it finishes."""
+        user = administrator(request)
+        kept = built_in()
+        not_of_the_file(name)
+        if name == user.name:
+            raise InvalidRequestError("an administrator does not remove their own account")
+        revoked = await run_in_threadpool(keys.revoke_all, name)
+        removed = await run_in_threadpool(kept.remove, name)
+        if not removed and not revoked and not store.given(name):
+            raise NotFoundError("no such account")
+        await run_in_threadpool(lambda: store.forget_account(name, by=user.name))
+        await run_in_threadpool(store.note, user.name, f"compte {name} : supprimé")
         return _json(await run_in_threadpool(state))
 
     @app.delete("/api/admin/keys")

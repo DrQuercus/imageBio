@@ -68,7 +68,8 @@ extend-immutable-calls = ["fastapi.Depends"]  # FastAPI dependencies are declare
 "src/imagebio/live/report_render.py" = ["E501"]  # markup and SVG read better a tag per line
 
 [tool.mypy]
-python_version = "3.11"
+# No python_version: each interpreter checks for itself. CI runs this on 3.11 (the oldest
+# supported) and on 3.13, where the stubs of the numpy pip installs (2.5) use syntax of 3.12.
 strict = true
 mypy_path = "src"
 packages = ["imagebio"]

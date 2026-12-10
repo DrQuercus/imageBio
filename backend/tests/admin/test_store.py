@@ -195,3 +195,67 @@ def test_a_settings_file_that_cannot_be_used_stops_the_server(base: Settings, tm
         (state / FILE_NAME).write_text(content)
         with pytest.raises(SettingsFileError, match="settings"):
             SettingsStore(base)
+
+
+# ── two processes on one state directory (a server and the command line, ADR 017) ─────────────
+def test_a_change_by_another_process_is_seen_by_its_content(base: Settings) -> None:
+    """Two writes within one tick of the file system's clock, of the same size: the date and
+    the size of the file say nothing. The stale change is refused, not written over the other."""
+    clock = lambda: 1_800_000_000.0  # noqa: E731
+    one = SettingsStore(base, clock)
+    one.set_account("bob", ["aa"], False, by="alice", version=0)
+    two = SettingsStore(base, clock)  # another process, which read version 1
+    before = os.stat(one.path)
+    one.set_account("bob", ["bb"], False, by="alice", version=1)
+    os.utime(one.path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    after = os.stat(one.path)
+    assert (after.st_mtime_ns, after.st_size) == (before.st_mtime_ns, before.st_size)
+    with pytest.raises(ConflictError):
+        two.set_account("carol", ["cc"], False, by="alice", version=1)
+    assert json.loads(one.path.read_text())["accounts"] == {"bob": {"admin": False, "groups": ["bb"]}}
+    two.set_account("carol", ["cc"], False, by="alice", version=two.version)
+    assert set(json.loads(one.path.read_text())["accounts"]) == {"bob", "carol"}
+
+
+def test_processes_that_commit_at_once_lose_nothing(base: Settings, tmp_path: Path) -> None:
+    import subprocess
+    import sys
+
+    script = (
+        "import sys\n"
+        "from pathlib import Path\n"
+        "from imagebio.admin.store import SettingsStore\n"
+        "from imagebio.core.config import Settings\n"
+        "from imagebio.core.errors import ConflictError\n"
+        "store = SettingsStore(Settings(state_dir=Path(sys.argv[1])))\n"
+        "for i in range(8):\n"
+        "    while True:\n"
+        "        try:\n"
+        "            store.set_account(f'user{sys.argv[2]}x{i}', [], False, by='cli', version=store.version)\n"
+        "            break\n"
+        "        except ConflictError:\n"
+        "            store._looked_at = 0.0\n"
+        "            store.refresh()\n"
+    )
+    state = tmp_path / "state"
+    running = [subprocess.Popen([sys.executable, "-c", script, str(state), str(n)]) for n in range(4)]
+    assert [p.wait(120) for p in running] == [0, 0, 0, 0]
+    data = json.loads((state / FILE_NAME).read_text())
+    assert len(data["accounts"]) == 32 and data["version"] == 32
+    assert stat.S_IMODE(os.stat(state / "settings.lock").st_mode) == 0o600
+
+
+def test_what_was_given_to_an_account_is_forgotten_with_it(base: Settings) -> None:
+    store = SettingsStore(base)
+    store.set_account("bob", ["cryoem"], True, by="alice", version=0)
+    assert store.given("bob") and not store.given("carol")
+    assert store.forget_account("bob", by="alice") is True
+    assert store.forget_account("bob", by="alice") is False  # asked again: nothing to do, no error
+    assert not store.given("bob") and store.groups_of("bob") == frozenset()
+    store.note("alice", "compte bob : supprimé")
+    log = store.log()
+    assert [line["what"] for line in log[:2]] == [
+        "compte bob : supprimé",
+        "compte bob : groupes et rôle retirés",
+    ]
+    assert store.version == 2  # a note changes no setting

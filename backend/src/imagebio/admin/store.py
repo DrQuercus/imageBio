@@ -34,6 +34,7 @@ from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any, Final
 
+from imagebio.admin.locks import held
 from imagebio.core.config import ROOT_NAME_RE, ConfigError, RootConfig, Settings, parse_channels, parse_roots
 from imagebio.core.errors import ConflictError, InvalidRequestError
 
@@ -49,6 +50,7 @@ __all__ = [
 SCHEMA: Final = "imagebio.settings"
 FILE_NAME: Final = "settings.json"
 LOG_NAME: Final = "settings-log.jsonl"
+LOCK_NAME: Final = "settings.lock"
 HISTORY_DIR: Final = "settings-history"
 _HISTORY_KEPT: Final = 50
 _LOG_SHOWN: Final = 200
@@ -484,11 +486,25 @@ class SettingsStore:
             out.append({**raw, "path": real})
         return out
 
-    def _commit(self, version: int, by: str, change: Callable[[dict[str, Any]], str]) -> dict[str, Any]:
-        with self._lock:
-            if self._stat() != self._file:  # another process wrote it: take theirs first
-                self._reload()
-            if version != self.version:
+    def _changed_on_disk(self) -> bool:
+        """Whether the file holds something else than what is in force: file times can be too
+        coarse to tell two writes of the same instant apart."""
+        try:
+            return self._read() != self._data
+        except SettingsFileError:
+            return True
+
+    def _commit(
+        self, version: int | None, by: str, change: Callable[[dict[str, Any]], str]
+    ) -> dict[str, Any]:
+        """Read, change, write, with no other thread nor process in between (two servers on one
+        state directory, a server and the command line). ``version`` None: whatever the
+        version is (what must be possible to ask again after a failure half-way)."""
+        self.directory.mkdir(parents=True, exist_ok=True)
+        with self._lock, held(self.directory / LOCK_NAME):
+            if self._stat() != self._file or self._changed_on_disk():
+                self._reload()  # another process wrote it: take theirs first
+            if version is not None and version != self.version:
                 raise ConflictError("the settings were changed meanwhile: reload them and try again")
             data = copy.deepcopy(self._data)
             what = change(data)
@@ -591,6 +607,31 @@ class SettingsStore:
             return f"compte {name} : groupes {', '.join(sorted(set(groups))) or 'aucun'}{role}"
 
         return self._commit(version, by, change)
+
+    def given(self, name: str) -> bool:
+        """Whether groups or a role were given to ``name`` here."""
+        return name in self._accounts
+
+    def forget_account(self, name: str, *, by: str) -> bool:
+        """Take back what was given to ``name`` here, when anything was: for an account that is
+        removed. Whatever the version: it can be asked again."""
+        if name not in self._accounts:
+            return False
+
+        def change(data: dict[str, Any]) -> str:
+            data["accounts"].pop(name, None)
+            return f"compte {name} : groupes et rôle retirés"
+
+        self._commit(None, by, change)
+        return True
+
+    def note(self, by: str, what: str) -> None:
+        """A line of the administrators' log for something that changes no setting (a password
+        given, an account removed)."""
+        try:
+            self._log({"at": self._clock(), "by": by, "version": self.version, "what": what})
+        except OSError as e:
+            log.error("%s by %s could not be logged: %s", what, by, e)
 
     def remove_account(self, name: str, *, by: str, version: int) -> dict[str, Any]:
         if name == by and self._accounts.get(name, (frozenset(), False))[1]:

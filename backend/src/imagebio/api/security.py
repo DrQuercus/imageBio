@@ -3,6 +3,9 @@
 ``auth_mode = "none"`` is the standalone mode (one local user, loopback only). In ``"proxy"``
 mode an authenticating reverse proxy is the only client and passes the identity in headers; the
 server is bound so that nobody else can reach it (see :class:`imagebio.core.config.Settings`).
+In ``"accounts"`` mode (ADR 017) nothing stands in front: imageBio keeps names and passwords
+itself (``admin/accounts.py``), a browser shows who it is with the cookie of its session, and
+no header is believed about who is asking, from where, or over what.
 
 "Nobody else" stops at the machine: a loopback address, or the address of a container, can
 still be reached by every account of the computer it is on. Where such accounts exist, the
@@ -30,14 +33,20 @@ __all__ = [
     "MIN_PROXY_SECRET",
     "PROXY_SECRET_HEADER",
     "PROXY_SECRET_VARIABLE",
+    "SESSION_COOKIE",
     "AuthenticationRequired",
+    "PasswordChangeRequired",
     "SecurityMiddleware",
+    "SignInRequired",
     "current_user",
+    "session_token",
+    "session_user",
 ]
 
 PROXY_SECRET_VARIABLE: Final = "IMAGEBIO_PROXY_SECRET"  # noqa: S105 - the name of a variable
 PROXY_SECRET_HEADER: Final = "X-Imagebio-Proxy-Secret"  # noqa: S105 - the name of a header
 MIN_PROXY_SECRET: Final = 24  # characters: it is generated, never typed
+SESSION_COOKIE: Final = "imagebio_session"
 
 _LOOPBACK_NAMES: Final = frozenset({"localhost", "127.0.0.1", "[::1]"})
 _NAME: Final = re.compile(r"[^\x00-\x1f\x7f,]{1,256}")
@@ -69,6 +78,21 @@ class AuthenticationRequired(ImageBioError):
     code = "authentication_required"
 
 
+class SignInRequired(ImageBioError):
+    """Built-in accounts: no session, or one that ended."""
+
+    status = 401
+    code = "sign_in_required"
+
+
+class PasswordChangeRequired(ImageBioError):
+    """Built-in accounts: the password was given by an administrator, and opens nothing but
+    the choice of one's own."""
+
+    status = 403
+    code = "password_change_required"
+
+
 def key_of(value: str) -> str | None:
     """The personal key an Authorization header holds (``Bearer ibk_…``), or None. The one
     reading of the header, for the middleware and for the identity alike."""
@@ -90,9 +114,33 @@ def personal_key(request: Request) -> str | None:
     return keys[0]
 
 
+def session_token(request: Request) -> str | None:
+    """What the session cookie of a request holds, if it has one."""
+    return request.cookies.get(SESSION_COOKIE)
+
+
+def session_user(request: Request, settings: Settings, *, temporary_too: bool = False) -> User:
+    """The user whose session a request carries (built-in accounts). Groups and the
+    administrator role are those of the settings page and of the file: no header gives any."""
+    accounts = getattr(request.app.state, "accounts", None)
+    token = session_token(request)
+    found = accounts.session(token) if accounts is not None and token is not None else None
+    if found is None:
+        raise SignInRequired("sign in first")
+    if found.temporary and not temporary_too:
+        raise PasswordChangeRequired("choose a password of your own first")
+    store = getattr(request.app.state, "store", None)
+    if store is None:
+        return User(found.name, frozenset(), admin=found.name in settings.admins)
+    store.refresh()
+    store.saw(found.name, frozenset())
+    return User(found.name, store.groups_of(found.name), admin=store.is_admin(found.name, frozenset()))
+
+
 def proxy_groups(request: Request, settings: Settings) -> frozenset[str]:
-    """The groups the proxy gives the user of a request (none in standalone mode)."""
-    if settings.auth_mode == "none":
+    """The groups the proxy gives the user of a request (none without a proxy: a header that
+    names groups is then whatever the sender wrote)."""
+    if settings.auth_mode != "proxy":
         return frozenset()
     given = request.headers.getlist(settings.groups_header)
     return frozenset(g.strip() for g in (given[0] if len(given) == 1 else "").split(",") if g.strip())
@@ -102,8 +150,16 @@ def _key_user(request: Request, settings: Settings, key: str) -> User:
     """The user a personal key stands for: its owner, reading only (ADR 015)."""
     keys = getattr(request.app.state, "keys", None)
     found = keys.check(key) if keys is not None else None
-    # a key and an identity from the proxy together: no telling which is meant
-    if found is None or request.headers.getlist(settings.user_header):
+    # a key and an identity from the proxy, or a session, together: no telling which is meant
+    other = (
+        session_token(request) is not None
+        if settings.auth_mode == "accounts"
+        else bool(request.headers.getlist(settings.user_header))
+    )
+    if found is None or other:
+        raise AuthenticationRequired("authentication required")
+    accounts = getattr(request.app.state, "accounts", None)
+    if accounts is not None and not accounts.has(found.user):  # the key of an account that is gone
         raise AuthenticationRequired("authentication required")
     if request.method not in _KEY_METHODS:
         raise AccessDeniedError("a personal key only reads")
@@ -126,6 +182,8 @@ def current_user(request: Request, settings: Settings) -> User:
     key = personal_key(request)
     if key is not None:
         return _key_user(request, settings, key)
+    if settings.auth_mode == "accounts":
+        return session_user(request, settings)
     names = request.headers.getlist(settings.user_header)
     if len(names) != 1 or not _NAME.fullmatch(names[0].strip(" \t")):
         raise AuthenticationRequired("authentication required")
