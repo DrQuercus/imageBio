@@ -1,35 +1,25 @@
-# imageBio behind Caddy, with local accounts (a file of logins and password hashes read by
-# Caddy: caddy/users). For single sign-on, add docker-compose.sso.yml (see there).
+# imageBio alone, over plain http, with its own sign-in page and its own accounts
+# ([auth] mode = "accounts" in imagebio.toml). The simplest installation, for the network of
+# a laboratory: no certificate, no proxy, one container.
 #
 #     cp env.example .env && chmod 600 .env     # then fill it in
-#     cp caddy/users.example caddy/users        # then add the accounts
 #     docker compose config --quiet             # checks this file and .env
 #     docker compose up -d --build
+#     docker compose exec imagebio imagebio account set YOUR-NAME --admin --config /etc/imagebio/imagebio.toml
 #
-# NOT RUN in the session that wrote it (no Docker daemon there): `docker compose config`
-# accepts it, nothing more was verified. See docs/exploitation.md.
+# The last line makes the first account (it asks for the password twice); the others are made
+# in the page, Paramètres > Comptes.
+#
+# Over http, passwords and sessions travel in clear on that network: anybody who can listen
+# to it can read them. For https, or single sign-on, use docker-compose.caddy.yml instead
+# (docs/exploitation.md).
+#
+# Run by the CI on every push (smoke-test.sh); never in the session that wrote it (no Docker
+# daemon there).
 
 name: imagebio
 
 services:
-  caddy:
-    image: caddy:2
-    restart: unless-stopped
-    ports:
-      - "${IMAGEBIO_HTTP_PORT:-80}:80"
-      - "${IMAGEBIO_HTTPS_PORT:-443}:443"
-    environment:
-      IMAGEBIO_HOST: ${IMAGEBIO_HOST:?the name users type}
-      IMAGEBIO_TLS: ${IMAGEBIO_TLS:-internal}
-      IMAGEBIO_PROXY_SECRET: ${IMAGEBIO_PROXY_SECRET:?generate one with openssl rand -hex 32}
-    volumes:
-      - ./caddy:/etc/caddy:ro
-      - caddy_data:/data
-      - caddy_config:/config
-      # - /etc/ssl/lab:/certs:ro      # with IMAGEBIO_TLS=/certs/fullchain.pem /certs/privkey.pem
-    networks: [edge, app]
-    depends_on: [imagebio]
-
   imagebio:
     image: imagebio:${IMAGEBIO_VERSION:?the version to run}
     build:
@@ -43,25 +33,16 @@ services:
     tmpfs: [/tmp]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    ports:
+      # what users type: http://this-machine (or http://this-machine:PORT)
+      - "${IMAGEBIO_HTTP_PORT:-80}:8000"
     environment:
-      IMAGEBIO_PROXY_SECRET: ${IMAGEBIO_PROXY_SECRET:?generate one with openssl rand -hex 32}
       IMAGEBIO_METRICS_TOKEN: ${IMAGEBIO_METRICS_TOKEN:-}
       IMAGEBIO_SMTP_PASSWORD: ${IMAGEBIO_SMTP_PASSWORD:-}
     volumes:
       - ./imagebio.toml:/etc/imagebio/imagebio.toml:ro
+      # accounts, sessions, settings of the page, the Live index
       - ${IMAGEBIO_STATE:?}:/var/lib/imagebio
       - ${IMAGEBIO_BACKUPS:?}:/backups
       # the data, read-only: one line per [[roots]] of imagebio.toml
       - ${IMAGEBIO_DATA:?}:/data/microscope:ro
-    # "app" is where the proxy finds the server; "out" lets it send alerts (ntfy, mail)
-    networks: [app, out]
-
-networks:
-  edge:
-  app:
-    internal: true
-  out:
-
-volumes:
-  caddy_data:
-  caddy_config:

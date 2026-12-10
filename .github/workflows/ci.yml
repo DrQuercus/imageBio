@@ -69,13 +69,16 @@ jobs:
         working-directory: frontend
 
   deployment:
-    name: Deployment (image, Caddy stack, backup and restore)
+    name: Deployment (image, both stacks, backup and restore)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      # builds deploy/Dockerfile, runs deploy/compose/docker-compose.yml and checks it from outside
+      # builds deploy/Dockerfile, runs deploy/compose/docker-compose.yml (imageBio alone over
+      # http, its own accounts) and checks it from outside
       - run: deploy/compose/smoke-test.sh
+      # the same with deploy/compose/docker-compose.caddy.yml (https, accounts kept by Caddy)
+      - run: deploy/compose/smoke-test-caddy.sh
 
   cryoviewer:
     name: CryoViewer (Python ${{ matrix.python }})

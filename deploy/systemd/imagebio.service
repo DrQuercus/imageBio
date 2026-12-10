@@ -1,5 +1,6 @@
 # imageBio without Docker: /etc/systemd/system/imagebio.service
-# Installation and the reverse proxy in front of it: docs/exploitation.md
+# Installation, alone over http (imagebio.toml) or behind a reverse proxy over https
+# (imagebio.proxy.toml): docs/exploitation.md
 #
 #     systemd-analyze verify imagebio.service     # checks this file once installed
 
@@ -12,8 +13,9 @@ Wants=network-online.target
 Type=exec
 User=imagebio
 Group=imagebio
-# IMAGEBIO_PROXY_SECRET, and optionally IMAGEBIO_METRICS_TOKEN, IMAGEBIO_SMTP_PASSWORD
-EnvironmentFile=/etc/imagebio/imagebio.env
+# Secrets, when there are any: IMAGEBIO_PROXY_SECRET (behind a proxy), IMAGEBIO_METRICS_TOKEN,
+# IMAGEBIO_SMTP_PASSWORD. "-": alone over http, the file may be missing.
+EnvironmentFile=-/etc/imagebio/imagebio.env
 ExecStart=/opt/imagebio/venv/bin/imagebio serve --config /etc/imagebio/imagebio.toml
 Restart=on-failure
 RestartSec=5
@@ -36,6 +38,9 @@ RestrictSUIDSGID=yes
 LockPersonality=yes
 CapabilityBoundingSet=
 AmbientCapabilities=
+# Alone over http on port 80 (port = 80 in imagebio.toml): replace the two lines above with
+# CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+# AmbientCapabilities=CAP_NET_BIND_SERVICE
 SystemCallArchitectures=native
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 

@@ -1,6 +1,6 @@
-# Single sign-on: Caddy -> oauth2-proxy (OpenID Connect) -> imageBio. Added to the base file:
+# Single sign-on: Caddy -> oauth2-proxy (OpenID Connect) -> imageBio. Added to the Caddy stack:
 #
-#     docker compose -f docker-compose.yml -f docker-compose.sso.yml up -d
+#     docker compose -f docker-compose.caddy.yml -f docker-compose.sso.yml up -d
 #
 # or once and for all with COMPOSE_FILE in .env (see env.example).
 #

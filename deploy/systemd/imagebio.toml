@@ -1,24 +1,28 @@
-# /etc/imagebio/imagebio.toml for imageBio installed without Docker, behind a reverse proxy
-# on the same machine (deploy/systemd/Caddyfile).
+# /etc/imagebio/imagebio.toml for imageBio installed without Docker, alone and over http:
+# its own sign-in page, its own accounts, no proxy. For https, see imagebio.proxy.toml.
+#
+# Over http, passwords and sessions travel in clear on the network: anybody who can listen
+# to it can read them (docs/exploitation.md).
 
 [server]
-host = "127.0.0.1"     # only the proxy of this machine reaches it
-port = 8000
-allowed_hosts = ["imagebio.lab.example"]   # the name users type
-metrics = true         # http://127.0.0.1:8000/metrics, for this machine only
+host = "0.0.0.0"       # every network of this machine; or the address of one of them
+port = 8000            # users type http://imagebio.lab.example:8000 (for port 80, see imagebio.service)
+# The names and addresses people type to reach this server: a request under any other name
+# is refused.
+allowed_hosts = ["imagebio.lab.example"]
+metrics = true         # /metrics: to this machine, or to the bearer of IMAGEBIO_METRICS_TOKEN
 
 [auth]
-mode = "proxy"
-# The header that names the user. Decide before the first users arrive: watches and their
-# settings belong to that name, and changing the header later orphans them.
-user_header = "X-Forwarded-User"
-groups_header = "X-Forwarded-Groups"
-# Who administers the server (the settings page: accounts and their groups, data roots,
-# microscope, Live settings, alert channels). Names given by the proxy; an administrator can
-# make others administrators in the page, never remove these. Groups work too (single sign-on).
-# With single sign-on, the name is what user_header carries (often an opaque identifier).
-# admins = ["your-login"]
-# admin_groups = ["imagebio-admin"]
+# imageBio keeps the accounts itself and shows a sign-in page. Passwords are kept hashed in
+# the state directory, never here. The first account is made on the command line, as the
+# account of the server:
+#     sudo -u imagebio /opt/imagebio/venv/bin/imagebio account set YOUR-NAME --admin --config /etc/imagebio/imagebio.toml
+# and the others in the page (Paramètres > Comptes), each with a temporary password that its
+# owner replaces at the first sign-in.
+mode = "accounts"
+# Administrators that the page can never demote or delete, and whose password is only ever
+# given on the command line. Optional: "account set --admin" already makes an administrator.
+# admins = ["your-name"]
 
 [cache]
 plane_bytes = "4GiB"   # decoded planes kept in memory
@@ -45,3 +49,4 @@ amplitude_contrast = 0.07
 [[roots]]
 name = "microscope"    # first component of every path users see
 path = "/srv/microscope"
+# groups = ["cryoem"]  # who may read it (groups are given in Paramètres > Comptes); missing: every user

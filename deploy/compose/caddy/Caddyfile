@@ -1,5 +1,5 @@
 # Local accounts: Caddy asks for a login and a password (file "users" next to this one) and
-# tells imageBio who it is. Variables come from .env through docker-compose.yml.
+# tells imageBio who it is. Variables come from .env through docker-compose.caddy.yml.
 
 {$IMAGEBIO_HOST} {
 	tls {$IMAGEBIO_TLS:internal}

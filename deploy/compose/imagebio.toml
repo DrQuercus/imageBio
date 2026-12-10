@@ -1,28 +1,24 @@
-# Configuration of imageBio inside the container (deploy/compose). Paths are those the
-# container sees: the data are mounted read-only under /data by docker-compose.yml.
+# Configuration of imageBio inside the container, alone and over http (docker-compose.yml).
+# Paths are those the container sees: the data are mounted read-only under /data.
 
 [server]
-host = "0.0.0.0"       # inside the container: only the network of the proxy reaches this port
+host = "0.0.0.0"       # inside the container; docker-compose.yml publishes the port
 port = 8000
-trust_network = true   # required to listen on something else than the loopback, with [auth] mode = "proxy"
+# The names and addresses people type to reach this server. Once given, a request under any
+# other name is refused; until then the server says so when it starts.
+# allowed_hosts = ["imagebio.lab.example", "192.168.1.20"]
 metrics = true         # /metrics: to the container itself, or to the bearer of IMAGEBIO_METRICS_TOKEN
 
 [auth]
-mode = "proxy"
-# The header that names the user. Decide before the first users arrive: watches and their
-# settings belong to that name, and changing the header later orphans them.
-#   local accounts (docker-compose.yml):       X-Forwarded-User, the login
-#   single sign-on (docker-compose.sso.yml):   X-Forwarded-Email is what people recognise;
-#                                              X-Forwarded-User is the identifier of the account
-#                                              at the identity provider, often opaque
-user_header = "X-Forwarded-User"
-# Who administers the server (the settings page: accounts and their groups, data roots,
-# microscope, Live settings, alert channels). Names given by the proxy; an administrator can
-# make others administrators in the page, never remove these. Groups work too (single sign-on).
-# With single sign-on, the name is what user_header carries (often an opaque identifier).
-# admins = ["your-login"]
-# admin_groups = ["imagebio-admin"]
-groups_header = "X-Forwarded-Groups"
+# imageBio keeps the accounts itself and shows a sign-in page. Passwords are kept hashed in
+# the state directory, never here. The first account is made on the command line:
+#     imagebio account set YOUR-NAME --admin --config /etc/imagebio/imagebio.toml
+# and the others in the page (Paramètres > Comptes), each with a temporary password that its
+# owner replaces at the first sign-in.
+mode = "accounts"
+# Administrators that the page can never demote or delete, and whose password is only ever
+# given on the command line. Optional: "account set --admin" already makes an administrator.
+# admins = ["your-name"]
 
 [cache]
 plane_bytes = "4GiB"   # decoded planes kept in memory
@@ -59,7 +55,7 @@ amplitude_contrast = 0.07
 [[roots]]
 name = "microscope"            # first component of every path users see
 path = "/data/microscope"
-# groups = ["cryoem"]          # single sign-on only: who may read it; missing: every user
+# groups = ["cryoem"]          # who may read it (groups are given in Paramètres > Comptes); missing: every user
 
 # One [[roots]] per mount added to docker-compose.yml:
 # [[roots]]
