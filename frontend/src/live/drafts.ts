@@ -48,3 +48,32 @@ export function useDrafts<K extends string>(server: Record<K, string>, session: 
   const sent = useCallback(() => touched.current.clear(), []);
   return { drafts, edit, sent };
 }
+
+interface Saved {
+  /** True while the fields still hold what the server last took. */
+  saved: boolean;
+  /** The user changed a field: what is shown is no longer what was saved. */
+  typed: () => void;
+  /** Call when sending; call what it returns when the server has answered. An answer that
+   *  arrives after the user typed again says nothing of what the fields hold now. */
+  sending: () => () => void;
+}
+
+/** The "saved" note of a form. It is only true of what was sent: the answer to a save may
+ *  arrive after the user went on typing (a slow server), and must not then say "saved" beside
+ *  fields that were not. */
+export function useSaved(): Saved {
+  const [saved, setSaved] = useState(false);
+  const edits = useRef(0);
+  const typed = useCallback(() => {
+    edits.current += 1;
+    setSaved(false);
+  }, []);
+  const sending = useCallback(() => {
+    const at = edits.current;
+    return () => {
+      if (edits.current === at) setSaved(true);
+    };
+  }, []);
+  return { saved, typed, sending };
+}

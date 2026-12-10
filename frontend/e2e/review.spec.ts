@@ -103,11 +103,19 @@ test("Live: what is typed after saving the thresholds is not erased", async ({ p
   await unfolded(page, ["quality"]);
   const id = await watchOf(request, SESSION);
   try {
+    // a server slower than the typist: the answer to the save arrives after the next field
+    await page.route(`**/api/live/watches/${id}/quality*`, async (route) => {
+      if (route.request().method() === "PUT") await new Promise((done) => setTimeout(done, 700));
+      await route.continue();
+    });
     await page.goto(LIVE);
     await page.getByTestId("quality-fit").fill("6");
+    const answered = page.waitForResponse((r) => new URL(r.url()).pathname.endsWith(`/watches/${id}/quality`) && r.request().method() === "PUT");
     await page.getByTestId("quality-save").click();
     await page.getByTestId("quality-ice").pressSequentially("1.2"); // at once, as one fills a form
-    await expect(page.getByTestId("quality-saved")).toHaveCount(0);
+    await answered;
+    await page.waitForTimeout(300); // the answer has been taken
+    await expect(page.getByTestId("quality-saved")).toHaveCount(0); // "saved" is not said of what was not
     await page.waitForTimeout(4500); // the session's summary comes back with the saved thresholds
     await expect(page.getByTestId("quality-ice")).toHaveValue("1.2");
     await expect(page.getByTestId("quality-fit")).toHaveValue("6");

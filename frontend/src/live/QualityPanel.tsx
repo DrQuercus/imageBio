@@ -1,9 +1,8 @@
-import { useState } from "react";
 import { api } from "../api/client";
 import type { QualityRules } from "../api/types";
 import { parseThreshold } from "./store";
 import { Panel } from "../components/Panel";
-import { useDrafts } from "./drafts";
+import { useDrafts, useSaved } from "./drafts";
 
 interface Props {
   watchId: number;
@@ -32,16 +31,17 @@ const draftsOf = (rules: QualityRules): Drafts =>
 export function QualityPanel({ watchId, rules, mfp, onError }: Props) {
   // the fields follow what the server holds, except those being typed in (see drafts.ts)
   const { drafts, edit, sent } = useDrafts<keyof Drafts>(draftsOf(rules), watchId);
-  const [saved, setSaved] = useState(false);
+  const { saved, typed, sending } = useSaved();
   const parsed = FIELDS.map((f) => parseThreshold(drafts[f.key], f.min, f.max));
   const valid = parsed.every((v) => v !== undefined);
   const save = () => {
     if (!valid) return;
     const next = Object.fromEntries(FIELDS.map((f, k) => [f.key, parsed[k] ?? null])) as unknown as QualityRules;
     sent();
+    const answered = sending();
     api.live
       .setQuality(watchId, next)
-      .then(() => setSaved(true))
+      .then(answered)
       .catch((e) => onError(e));
   };
   const ice = parseThreshold(drafts.ice_max, 0.01, 10);
@@ -53,7 +53,7 @@ export function QualityPanel({ watchId, rules, mfp, onError }: Props) {
         <label key={f.key} className={`threshold${parsed[k] === undefined ? " invalid" : ""}`} title={f.title}>
           <span>{f.label}</span>
           <input inputMode="decimal" value={drafts[f.key]} placeholder="—" aria-label={`${f.label} ${f.unit}`} data-testid={f.testid}
-            onChange={(e) => { setSaved(false); edit(f.key, e.target.value); }} />
+            onChange={(e) => { typed(); edit(f.key, e.target.value); }} />
           <span>{f.key === "ice_max" && mfp && typeof ice === "number" ? `≈ ${Math.round(ice * mfp)} nm` : f.unit}</span>
         </label>
       ))}
