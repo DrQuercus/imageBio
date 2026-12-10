@@ -21,7 +21,7 @@ Sur un serveur, seul et en HTTP, avec sa page de connexion et ses comptes ([ADR 
 ```toml
 [server]
 host = "0.0.0.0"
-allowed_hosts = ["imagebio.lab.example"]   # les noms et adresses que les gens tapent
+allowed_hosts = ["imagebio.lab.example"]   # tous les noms et adresses que les gens tapent ; sans cette ligne : l'adresse seulement
 
 [auth]
 mode = "accounts"                          # imageBio garde les comptes ; aucun en-tête n'est cru
