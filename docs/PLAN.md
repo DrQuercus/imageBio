@@ -594,7 +594,7 @@ Fait :
 - **Guides** : [guide de l'utilisateur](guide-utilisateur.md) et [fiche d'exploitation](exploitation.md).
 
 Critères d'acceptation :
-- **Exercice de restauration : passé, et rejoué à chaque modification.** L'intégration continue construit l'image, lance la pile, suit une session simulée, sauvegarde, détruit l'index, restaure et retrouve le suivi et ses images (`deploy/compose/smoke-test.sh`). Le même scénario existe en test du backend, avec les seuils, la calibration de glace et les mesures.
+- **Exercice de restauration : passé, et rejoué à chaque modification.** L'intégration continue construit l'image, lance la pile, suit une session simulée, sauvegarde, détruit l'index, restaure et retrouve le suivi et ses images (`deploy/compose/smoke-test.sh` et, depuis le 10 décembre, `smoke-test-caddy.sh` pour la pile Caddy). Le même scénario existe en test du backend, avec les seuils, la calibration de glace et les mesures.
 - **Mise à jour avec retour arrière : passé, hors Docker.** Exercice fait avec deux versions réellement installées, dont une au schéma d'index plus récent : sauvegarde, mise à jour (index migré), retour à l'ancienne version (qui refuse l'index migré), restauration, état identique. Quelques secondes de temps machine ; le reste des 10 minutes est le temps de reconstruire ou de retrouver l'image.
 - **Pilote : à faire.**
 
@@ -607,7 +607,7 @@ Limites, à connaître avant le pilote :
 ### Lots demandés le 12 novembre 2026
 
 Demande : une page de paramètres (comptes, réglages), la taille de pixel et les filtres plus en évidence dans la visionneuse (curseurs, réactivité de cryoSPARC), les atlas, un rapport de qualité de la collecte, et de quoi brancher une IA locale. Découpage proposé : A (visionneuse : taille de pixel en évidence, curseurs passe-bas et passe-haut recalculés au vol sur la vue réduite, outils), B (rapport), C (atlas, qui attend un vrai dossier de session EPU), D (page de paramètres et comptes), E (IA locale : API documentée, clés personnelles en lecture seule, serveur MCP, commandes, skill). Décisions encore ouvertes :
-- ~~comptes~~ : décidé le 12 novembre, groupes et rôle d'administrateur dans imageBio, mots de passe au proxy (lot D) ;
+- ~~comptes~~ : décidé le 12 novembre, groupes et rôle d'administrateur dans imageBio, mots de passe au proxy (lot D) ; depuis le 10 décembre, imageBio peut aussi garder les mots de passe lui-même ([ADR 017](adr/017-comptes-integres.md)) ;
 - ~~réglages du serveur~~ : décidé le 12 novembre, modifiables par un administrateur sauf les programmes externes et les secrets (lot D) ;
 - dépôt automatique des rapports dans la bibliothèque des collectes (un dossier où le serveur écrit).
 
@@ -652,6 +652,16 @@ Demande : une page de paramètres (comptes, réglages), la taille de pixel et le
 - Trois profils nommés, tous de gain ½ à la coupure : **Naturel** (celui-là, par défaut), **Lisse** (gaussien), **Net** (Butterworth d'ordre 4). Paramètre `profile=`, anciens liens et `sharp=true` toujours lus. [ADR 016](adr/016-profil-naturel-du-passe-bas.md).
 - Trouvé en chemin : la réponse du profil naturel s'étend plus loin que celle du gaussien ; le prolongement en miroir est porté à une coupure (le bord opposé débordait de 1,4 % du contraste sur une image en pente).
 - Pas fait : exécuter la fonction de cryoSPARC elle-même (la référence du test est sa formule, relue dans son code), ni comparer sur de vraies micrographies à côté de l'écran de cryoSPARC, dont le code n'est pas publié. Un débruitage (voir « Plus tard ») reste une autre affaire.
+
+**Page de connexion et installation en HTTP (10 décembre 2026) : fait, jamais essayé sur un vrai réseau.** Demande : « une page d'authentification propre ; finalement rester en HTTP, c'est plus simple ». Décision : [ADR 017](adr/017-comptes-integres.md).
+- **Un troisième mode d'authentification**, `[auth] mode = "accounts"` : imageBio garde ses comptes (empreintes scrypt), montre sa page de connexion et ouvre des sessions (cookie `HttpOnly`, `SameSite=Strict` ; 14 jours sans usage, 90 au plus). Il écoute alors sur le réseau sans proxy ni certificat. Le mode proxy (HTTPS, authentification unique) reste.
+- **Comptes** : le premier se fait en ligne de commande (`imagebio account set NOM --admin`), les autres dans la page, avec un mot de passe provisoire que la personne remplace à sa première connexion. Changer ou redonner un mot de passe ferme les autres sessions et révoque les clés personnelles. Essais limités par nom et par adresse.
+- **Interface** : page de connexion, nom et « Se déconnecter » dans la barre du haut, changement de mot de passe dans « Mon compte », gestion des comptes pour les administrateurs. Une session qui finit ramène la page de connexion sans recharger.
+- **Déploiement** : la pile Docker par défaut est imageBio seul en HTTP ; la pile Caddy en HTTPS est gardée à côté (`docker-compose.caddy.yml`). L'intégration continue lance et vérifie les deux de l'extérieur.
+- **Ce que coûte le HTTP, dit dans la page et dans la fiche d'exploitation :** le mot de passe et la session circulent en clair sur le réseau du laboratoire. Jamais pour Internet ; un mot de passe propre à imageBio. Le client fourni pour les assistants refuse toujours d'envoyer une clé en HTTP à un autre poste : sur une installation en HTTP, il ne marche que lancé sur le serveur.
+- **Accident de parcours.** La première écriture (serveur, page, déploiement, corrections d'une relecture de sécurité) a été perdue avant d'être poussée : le conteneur de la session de développement a été remplacé. Tout a été réécrit d'après la même conception, poussé module par module ; chaque garde de la relecture a été revérifiée en la retirant pour voir son test échouer. Leçon notée dans `CLAUDE.md` : pousser après chaque module.
+- Trouvé en chemin par l'intégration continue : dans le Live, la mention « enregistré » pouvait s'afficher à côté d'un champ modifié depuis, quand le serveur répondait après la frappe. Corrigé, avec un test qui retient la réponse.
+- Pas essayé : un vrai réseau de laboratoire et de vrais utilisateurs ; d'autres navigateurs que Chromium ; un dossier d'état sur NFS. Pas pris en charge : le mode comptes derrière un proxy HTTPS (pour HTTPS, le mode proxy).
 
 ### Plus tard
 
@@ -776,7 +786,7 @@ imageBio/
 Elles bloquent peu, mais il vaut mieux les trancher avant M1.
 
 1. **Licence du cœur :** MIT (recommandé, c'est déjà celle de CryoViewer) avec le GPL isolé dans le worker, ou GPL-3 partout pour simplifier.
-2. **Authentification :** existe-t-il un LDAP ou un AD au labo ou à l'institut, ou faut-il commencer avec des comptes locaux (Authelia) ?
+2. **Authentification :** existe-t-il un LDAP ou un AD au labo ou à l'institut, ou faut-il commencer avec des comptes locaux (Authelia) ? **Tranché le 10 décembre 2026 pour l'installation simple : comptes gardés par imageBio, en HTTP** ([ADR 017](adr/017-comptes-integres.md)) ; la question reste ouverte pour qui voudra l'authentification unique.
 3. **Serveur cible :** machine, GPU, montage des données (NFS ou SMB ? le surveillant tourne-t-il sur le serveur de fichiers lui-même ?). Ces réponses fixent la stratégie de scrutation de Live.
 4. **Logiciel d'acquisition :** EPU seulement, ou aussi SerialEM/Tomo5 ? Quels détecteurs (Falcon 4i/EER, K3) ? Des sessions réelles anonymisées (quelques XML, un EER, un gain) seraient précieuses pour les tests.
 5. **Priorité M2 ou M3 :** qu'est-ce qui fait le plus mal au quotidien, la visionneuse ou le suivi en direct ?

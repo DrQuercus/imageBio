@@ -1,6 +1,6 @@
 # ADR 005 : authentification déléguée au reverse proxy, écoute en local
 
-**État :** proposée. C'est la valeur par défaut du plan (`docs/PLAN.md` §8.2) ; le choix du fournisseur d'identité (LDAP, AD, comptes locaux) reste à faire.
+**État :** proposée. C'est la valeur par défaut du plan (`docs/PLAN.md` §8.2) ; le choix du fournisseur d'identité (LDAP, AD, comptes locaux) reste à faire. **Amendée par l'[ADR 017](017-comptes-integres.md)** : imageBio peut aussi garder ses comptes et montrer sa page de connexion (`mode = "accounts"`), seul et en HTTP ; ce qui suit vaut pour le mode proxy.
 
 ## Décision
 

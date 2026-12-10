@@ -1,6 +1,6 @@
 # ADR 015 : clés personnelles en lecture seule, client et serveur MCP pour les scripts et les assistants
 
-**État :** acceptée (lot E, 12 novembre 2026). Elle complète l'ADR 005 (authentification déléguée au proxy) et l'ADR 014 (groupes et rôle d'administrateur gérés par imageBio).
+**État :** acceptée (lot E, 12 novembre 2026). Elle complète l'ADR 005 (authentification déléguée au proxy) et l'ADR 014 (groupes et rôle d'administrateur gérés par imageBio). Dans le mode comptes de l'[ADR 017](017-comptes-integres.md), une clé arrive directement à imageBio, est révoquée avec le mot de passe sous lequel elle a été faite, et le client fourni refuse toujours de l'envoyer en HTTP à un autre poste.
 
 ## Contexte
 

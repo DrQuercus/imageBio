@@ -63,7 +63,9 @@ La page demande toutes les trois secondes ce qui a changé depuis le dernier cha
 
 ## Paramètres
 
-Le bouton « Paramètres » (adresse `#settings`) montre son compte à chacun : nom, rôle, groupes (du serveur d'accès et donnés par un administrateur), dossiers lisibles. L'onglet « Scripts et IA » (`#settings=ai`) fait ses clés personnelles et donne de quoi brancher un assistant ([ADR 015](../docs/adr/015-cles-et-assistants.md), [`docs/ia.md`](../docs/ia.md)) ; la clé n'est montrée qu'une fois et n'est mise dans aucun extrait. Un administrateur y trouve aussi les onglets Comptes, Dossiers de données, Microscope et Live, Alertes, Configuration (lecture seule) et Journal ([ADR 014](../docs/adr/014-page-de-parametres.md)). Les formulaires sont vérifiés par `settings/forms.ts` avant l'envoi ; le serveur vérifie de nouveau. Chaque section dit si elle vient du fichier de configuration ou a été changée ici ; « Revenir au fichier » l'oublie. Un enregistrement refusé parce qu'un autre administrateur a enregistré entre-temps recharge la page avec ses réglages.
+Quand le serveur garde ses comptes ([ADR 017](../docs/adr/017-comptes-integres.md)), la page commence par demander `GET /api/session` (`Root.tsx`) et montre une **page de connexion** (`components/SignIn.tsx`) à qui n'est pas connecté : nom, mot de passe, puis le choix d'un mot de passe quand celui donné est provisoire. Une session qui finit en cours de travail ramène cette page sans recharger (`SESSION_EVENT` dans `api/client.ts`) ; ce qui est tapé n'est jamais effacé par une réponse, et le message garde sa place. En HTTP, une ligne dit que le mot de passe circule en clair. Le nom et « Se déconnecter » sont dans la barre du haut (`components/UserMenu.tsx`).
+
+Le bouton « Paramètres » (adresse `#settings`) montre son compte à chacun : nom, rôle, groupes (du serveur d'accès et donnés par un administrateur), dossiers lisibles ; en mode comptes, on y change son mot de passe, et un administrateur y fait, redonne et supprime des comptes. L'onglet « Scripts et IA » (`#settings=ai`) fait ses clés personnelles et donne de quoi brancher un assistant ([ADR 015](../docs/adr/015-cles-et-assistants.md), [`docs/ia.md`](../docs/ia.md)) ; la clé n'est montrée qu'une fois et n'est mise dans aucun extrait. Un administrateur y trouve aussi les onglets Comptes, Dossiers de données, Microscope et Live, Alertes, Configuration (lecture seule) et Journal ([ADR 014](../docs/adr/014-page-de-parametres.md)). Les formulaires sont vérifiés par `settings/forms.ts` avant l'envoi ; le serveur vérifie de nouveau. Chaque section dit si elle vient du fichier de configuration ou a été changée ici ; « Revenir au fichier » l'oublie. Un enregistrement refusé parce qu'un autre administrateur a enregistré entre-temps recharge la page avec ses réglages.
 
 ## Mode Cryo
 
@@ -129,7 +131,8 @@ src/
   viewer/gallery.ts, Gallery.tsx   galerie d'une pile : ordre et étiquettes (fonctions pures), grille de vignettes
   viewer/SpectrumView.tsx     spectre de puissance, anneaux de résolution, moyenne radiale
   live/store.ts               mode Live : fusion des changements, grille virtuelle, libellés (fonctions pures)
-  live/drafts.ts              champs qui suivent le serveur sans écraser ce qu'on tape
+  live/drafts.ts              champs qui suivent le serveur sans écraser ce qu'on tape ; mention
+                              « enregistré » qui ne vaut que pour ce qui a été envoyé (useSaved)
   live/LiveView.tsx           mode Live : sessions suivies, boucle de suivi, mise en page
   live/ImageGrid.tsx, StatsBar.tsx, RateGraph.tsx   grille de vignettes, cartes d'état, graphe
   live/AlertsPanel.tsx, IcePanel.tsx   règles d'alerte de la session, étalonnage de la glace
@@ -137,7 +140,8 @@ src/
   live/stats.ts, Charts.tsx    statistiques d'une session (fonctions pures), graphiques en SVG
   live/ReportPanel.tsx, MicroscopePanel.tsx  rapports de qualité, microscope de la session
   live/ProcessingPanel.tsx    programmes du serveur : la case de la session, le décompte
-  Root.tsx                    choix du mode d'après l'adresse (visionneuse, Live ou paramètres)
+  Root.tsx                    qui est connecté (mode comptes), puis choix du mode d'après l'adresse
+                              (visionneuse, Live ou paramètres)
   settings/forms.ts           formulaires de la page de paramètres (fonctions pures)
   settings/SettingsView.tsx   page de paramètres : mon compte, scripts et IA (clés personnelles,
                               client, configuration MCP) ; pour les administrateurs, comptes,
@@ -146,9 +150,12 @@ src/
   components/                 navigateur de fichiers, contraste, pile, panneau Cryo, informations,
                               taille de pixel (ScalePanel), règle, profil et cercle (MeasurePanel),
                               panneau repliable (Panel), bandeau d'erreur (ErrorBanner), garde-fou
-                              d'affichage (ErrorBoundary), vignette qui se redemande (Thumb), aide (Help)
+                              d'affichage (ErrorBoundary), vignette qui se redemande (Thumb), aide (Help),
+                              page de connexion (SignIn), nom et déconnexion (UserMenu)
   clipboard.ts                copie d'un texte, avec ou sans presse-papier du navigateur
   state/url.ts                état de la vue dans l'adresse
+  state/passwords.ts          ce que le serveur refuserait d'un mot de passe, dit avant l'envoi ;
+                              page servie en clair ou non (fonctions pures)
   App.tsx                     l'application
 tests/                        tests unitaires (vitest)
 e2e/                          tests de bout en bout (Playwright) et générateur de fichiers
@@ -173,6 +180,7 @@ Les tests de bout en bout lancent le vrai backend sur des fichiers générés pa
 - `e2e/viewer.spec.ts` vérifie les critères du jalon M2 : valeur exacte sous le curseur, aucun plan redemandé quand on règle le contraste, une seule requête de plan en vol pendant la lecture, affichage des images avec NaN et pixel chaud, lien qui reproduit la vue, nom de fichier hostile affiché comme du texte ; l'export vers Fiji relu comme un TIFF calibré ; un lien qui arrive pendant que la page s'apprête à réécrire son adresse, et qui ne doit pas être perdu ; et la galerie d'une pile de moyennes de classes, triée par population d'après le fichier de RELION ; l'image suivante et précédente d'un dossier avec les réglages gardés, le cercle du curseur dessiné à son diamètre, et le profil le long de la règle copié pour un tableur.
 - `e2e/live.spec.ts` vérifie le mode Live sur une session de 120 expositions écrite par le microscope simulé : affichage immédiat, tuiles limitées à ce qui est visible, image écrite en deux moitiés qui reste « en cours » entre les deux, aller-retour avec la visionneuse, démarrage, arrêt et oubli d'une surveillance, image de glace cristalline déposée dans la session et marquée comme telle, réglage d'une alerte et message d'essai reçu par un récepteur local ; étalonnage de la glace en nanomètres, marques, tri, filtre et vue des carrés ; seuils d'acceptation (tuile rejetée, décompte, filtre) et carte des acquisitions ; graphiques, rapport de qualité (écrit, lu, téléchargé, réglage gardé ; l'atlas trouvé dans la session et la vue de chaque carré dans la page, un autre atlas choisi dans l'explorateur puis retiré) et microscope de la session ; programmes du serveur (un remplaçant de CTFFIND déclaré par le serveur de test : la case, le résultat sur la tuile d'une image qui arrive, le choix gardé par le serveur).
 - `e2e/settings.spec.ts` vérifie la page de paramètres (serveur de test en mode autonome : son utilisateur est administrateur) : son compte, atteint depuis la visionneuse et le Live ; un dossier hors des parents permis refusé sans chemin dans le message, un dossier voisin ajouté, servi aussitôt, gardé, puis le retour au fichier ; microscope, Live, canal d'alerte (dont les utilisateurs ne voient que le nom), compte ajouté puis retiré, journal sans adresse ; et un changement refusé parce qu'un autre administrateur a enregistré entre-temps.
+- `e2e/signin.spec.ts` vérifie la connexion (troisième serveur de test, en mode comptes, `e2e/accounts_fixtures.py`) : refus, connexion, déconnexion, mot de passe provisoire à remplacer, comptes gérés par un administrateur, changement de son mot de passe, et la mise en page du formulaire (rien ne bouge quand un message arrive).
 - `e2e/keys.spec.ts` vérifie les clés personnelles (serveur en mode proxy) : une clé faite dans la page, montrée une fois et plus après un rechargement, qui lit avec les droits de sa propriétaire, se voit refuser une écriture et ne marche plus une fois révoquée ; un administrateur qui voit les clés d'un compte et les révoque ; le client téléchargé ; les extraits de configuration sans la clé. `e2e/settings.spec.ts` vérifie aussi l'onglet « Scripts et IA » en mode autonome (pas de clé, configuration sans clé, fichiers et description de l'API servis).
 - `e2e/layout.spec.ts` vérifie que rien ne bouge : chaque commande garde sa place pendant qu'un curseur de filtre est tenu, pendant un zoom à travers les niveaux, pendant le défilement des frames, et la barre du haut tient sur une ligne à 1280, 1024 et 900 pixels.
 - `e2e/robust.spec.ts` vérifie ce qui se passe quand ça va mal, en refusant, retardant ou remplaçant des réponses : erreurs en français et oubliées à l'ouverture suivante, « Réessayer », session expirée, trait de chargement, perte de la surface graphique, page qui échoue à se dessiner, panneaux repliés et retrouvés, aide, navigateur de fichiers (chemin, relecture, panne), Live sans serveur puis de retour, session oubliée ailleurs, copie du lien sans presse-papier.

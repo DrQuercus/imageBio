@@ -1,6 +1,6 @@
 # ADR 014 : page de paramètres, groupes et rôle d'administrateur gérés par imageBio
 
-**État :** acceptée (lot D, 12 novembre 2026). Elle complète l'ADR 005 (authentification déléguée au proxy) sans la remettre en cause.
+**État :** acceptée (lot D, 12 novembre 2026). Elle complète l'ADR 005 (authentification déléguée au proxy) sans la remettre en cause. Amendée par l'[ADR 017](017-comptes-integres.md) : dans le mode comptes, imageBio garde les mots de passe et la page fait, redonne et supprime des comptes.
 
 ## Contexte
 
@@ -18,7 +18,7 @@ Les deux décisions ont été prises par l'utilisateur le 12 novembre 2026 :
 
 ### Comptes
 
-- **Les mots de passe restent au proxy** (comptes locaux de Caddy, ou authentification unique). imageBio ne stocke ni ne vérifie aucun mot de passe (ADR 005).
+- **Les mots de passe restent au proxy** (comptes locaux de Caddy, ou authentification unique). imageBio ne stocke ni ne vérifie aucun mot de passe (ADR 005). *(Vrai du mode proxy ; le mode comptes de l'ADR 017 fait l'inverse.)*
 - **Un administrateur donne à un nom de compte des groupes**, qui s'ajoutent à ceux du proxy et décident des dossiers lisibles, ainsi que **le rôle d'administrateur**. Le nom est celui que transmet le proxy ; la personne n'a pas besoin d'être déjà venue.
 - **Les administrateurs de départ sont nommés dans le fichier** (`[auth] admins`, `admin_groups`). La page ne peut pas les retirer, et personne ne se retire le rôle à soi-même : le serveur ne se retrouve jamais sans administrateur. En mode autonome, l'unique utilisateur local est administrateur.
 

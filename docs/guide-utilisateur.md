@@ -4,6 +4,19 @@ imageBio s'ouvre dans le navigateur, à l'adresse donnée par l'administrateur. 
 
 Deux écrans, en haut de la page : la **Visionneuse**, avec son panneau **Cryo**, et le **Live**, qui suit une collecte en cours.
 
+## Se connecter
+
+Selon l'installation de votre laboratoire, imageBio demande lui-même votre nom et votre mot de passe (une page « Connexion »), ou c'est le serveur d'accès du laboratoire qui le fait avant lui.
+
+Quand c'est imageBio :
+
+- **Première connexion.** L'administrateur vous donne un nom et un mot de passe provisoire. imageBio vous demande aussitôt d'en choisir un à vous : 10 caractères au moins. Une phrase facile à retenir vaut mieux qu'un mot compliqué.
+- **Choisissez un mot de passe qui ne sert qu'à imageBio**, pas celui de l'institut. Si l'adresse commence par `http://`, la page le rappelle : le mot de passe circule en clair sur le réseau du laboratoire.
+- **Se déconnecter** : le bouton à côté de votre nom, en haut à droite. Sans cela, la session reste ouverte sur ce navigateur 14 jours après votre dernier passage (90 jours au plus) : déconnectez-vous sur un poste partagé.
+- **Changer de mot de passe** : Paramètres › Mon compte. Vos autres sessions sont fermées et vos clés personnelles révoquées.
+- **Mot de passe oublié** : un administrateur vous en redonne un provisoire.
+- Après plusieurs mauvais mots de passe, la page demande d'attendre quelques minutes.
+
 ## Ouvrir une image
 
 Le panneau de gauche liste les dossiers auxquels vous avez droit. Cliquez sur un fichier : MRC et MRCS, TIFF (y compris ImageJ et OME), EER, PNG, JPEG.
@@ -76,12 +89,12 @@ Si le serveur ne répond plus (redémarrage, réseau), la barre du bas le dit, c
 
 ## Paramètres
 
-Le bouton **Paramètres**, en haut, montre votre compte : votre nom, vos groupes et les dossiers de données que vous pouvez lire. Le mot de passe se change auprès du serveur d'accès du laboratoire, pas dans imageBio.
+Le bouton **Paramètres**, en haut, montre votre compte : votre nom, vos groupes et les dossiers de données que vous pouvez lire. Le mot de passe s'y change quand c'est imageBio qui le demande à la connexion ; sinon, il se change auprès du serveur d'accès du laboratoire.
 
 L'onglet **Scripts et IA** fait vos **clés personnelles** : une clé permet à un script ou à un assistant (une IA) de lire imageBio avec vos droits, sans votre mot de passe, et rien d'autre. Il donne aussi le client à télécharger et la configuration à copier. Voir [`ia.md`](ia.md).
 
 Les administrateurs y trouvent aussi :
-- **Comptes** : donner à un compte des groupes (ils ouvrent les dossiers de ces groupes) et le rôle d'administrateur. Le nom est l'identifiant de connexion ; la personne n'a pas besoin d'être déjà venue. La colonne « Clés » dit combien de clés personnelles valides a chaque compte ; « Révoquer » les annule toutes (un départ, une clé perdue).
+- **Comptes** : donner à un compte des groupes (ils ouvrent les dossiers de ces groupes) et le rôle d'administrateur. Le nom est l'identifiant de connexion ; la personne n'a pas besoin d'être déjà venue. La colonne « Clés » dit combien de clés personnelles valides a chaque compte ; « Révoquer » les annule toutes (un départ, une clé perdue). Quand imageBio garde les comptes, c'est aussi là qu'on **fait un compte** (avec un mot de passe provisoire à transmettre à la personne), qu'on **redonne un mot de passe** oublié et qu'on **supprime** un compte. Le compte d'un administrateur inscrit dans le fichier de configuration du serveur ne se modifie pas ici.
 - **Dossiers de données** : ajouter, retirer ou restreindre un dossier, et y indiquer le microscope s'il n'est pas celui du serveur.
 - **Microscope et Live** : valeurs par défaut (tension, Cs, contraste d'amplitude), rapport après un silence, mesures faites sur chaque image.
 - **Alertes** : les canaux (ntfy, webhook, courriel) que les utilisateurs choisissent par leur nom.

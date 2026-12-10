@@ -16,7 +16,25 @@ Mode autonome, sur un poste, sans authentification (écoute sur `127.0.0.1` uniq
 imagebio serve --local /chemin/vers/mes/donnees
 ```
 
-Sur un serveur, derrière un reverse proxy qui authentifie les utilisateurs :
+Sur un serveur, seul et en HTTP, avec sa page de connexion et ses comptes ([ADR 017](../docs/adr/017-comptes-integres.md)) :
+
+```toml
+[server]
+host = "0.0.0.0"
+allowed_hosts = ["imagebio.lab.example"]   # les noms et adresses que les gens tapent
+
+[auth]
+mode = "accounts"                          # imageBio garde les comptes ; aucun en-tête n'est cru
+```
+
+```bash
+imagebio account set VOTRE-NOM --admin --config imagebio.toml   # le premier compte ; les autres dans la page
+imagebio serve --config imagebio.toml
+```
+
+`imagebio account list` et `account remove NOM` complètent. En HTTP, le mot de passe et la session circulent en clair sur le réseau : pour un réseau de laboratoire, jamais pour Internet.
+
+Ou derrière un reverse proxy qui authentifie les utilisateurs (HTTPS, authentification unique) :
 
 ```bash
 imagebio serve --config imagebio.toml
@@ -95,9 +113,13 @@ Les routes sont en `GET`, sauf le démarrage et l'arrêt d'une surveillance. Les
 |---|---|
 | `/healthz` | État du service (sans authentification) |
 | `/api/me` | Utilisateur, groupes (du proxy, et donnés dans la page de paramètres : `groups_given`), rôle d'administrateur (`admin`), dossiers lisibles, mode d'authentification |
+| `GET /api/session` | Mode comptes : qui est connecté (`user`, `temporary`), et `setup` tant qu'aucun compte n'existe. Ouvert : c'est ce que la page demande d'abord |
+| `POST /api/session`, `DELETE /api/session` | Se connecter (`{"user", "password"}` ; la session revient en cookie `HttpOnly`, `SameSite=Strict`), se déconnecter. 401 `bad_credentials`, 429 `too_many_attempts` avec `Retry-After` |
+| `PUT /api/me/password` | Changer son mot de passe (`{"current", "new"}`) : ferme les autres sessions, révoque les clés. Avec `/api/session`, la seule route ouverte à une session sous mot de passe provisoire (les autres : 403 `password_change_required`) |
 | `/api/admin/settings` | Pour les administrateurs : réglages en vigueur et leur provenance (fichier ou page), dossiers parents permis, comptes, configuration en lecture seule (secrets : seulement s'ils sont réglés), version |
 | `PUT /api/admin/settings/{roots,microscope,live,alerts}` | Remplacer une section : corps JSON `{"version": n, "value": …}` ; 409 si la version est dépassée. `DELETE …?version=` : revenir au fichier |
 | `PUT /api/admin/accounts` | Groupes et rôle d'un compte : `{"version", "name", "groups", "admin"}` ; `DELETE /api/admin/accounts?name=&version=` les retire |
+| `PUT /api/admin/passwords`, `DELETE /api/admin/passwords?name=` | Mode comptes : faire un compte ou redonner un mot de passe (`{"name", "password"}`, toujours provisoire) ; supprimer un compte, ses sessions, ses clés, ses groupes. Jamais pour un administrateur du fichier (403), ni pour soi |
 | `GET /api/admin/log` | Les 200 derniers changements : quand, qui, quoi (sans adresse ni chemin) |
 | `DELETE /api/admin/keys?name=` | Révoquer toutes les clés personnelles d'un compte ; le nombre de clés valides est dans la liste des comptes |
 | `GET /api/me/keys`, `POST /api/me/keys`, `DELETE /api/me/keys/{id}` | Ses clés personnelles ([ADR 015](../docs/adr/015-cles-et-assistants.md)) : la liste (jamais les clés), en faire une (`{"name", "days"}` ; la clé n'est que dans cette réponse), en révoquer une. Pas en mode autonome |
@@ -189,6 +211,7 @@ imagebio restore /var/backups/imagebio/DATE --config imagebio.toml       # serve
 - **`/metrics`** (format Prometheus, `[server] metrics = true`) : caches, suivis par état, et par dossier suivi l'âge et la durée du dernier passage, son échec, les fichiers incomplets, le nombre d'expositions ; taille de l'index. Ni chemin ni nom d'utilisateur. Servi aux clients de la machine elle-même, ou au porteur du jeton `IMAGEBIO_METRICS_TOKEN` (`Authorization: Bearer …`).
 - Au démarrage, un index écrit par une version plus récente, ou illisible, arrête le serveur avec un message d'une ligne ; un `settings.json` illisible ou invalide aussi.
 - **Page de paramètres** ([ADR 014](../docs/adr/014-page-de-parametres.md)). Les administrateurs sont nommés dans le fichier (`[auth] admins = [...]`, `admin_groups = [...]`) ; en mode autonome, l'utilisateur local l'est. Ils donnent aux comptes des groupes (en plus de ceux du proxy) et le rôle, et changent les dossiers de données, le microscope, une partie du Live et les canaux d'alerte. Écrit dans `<état>/settings.json` (droits 0600, historique dans `settings-history/`, journal `settings-log.jsonl`), appliqué sans redémarrer. Un dossier ajouté ainsi est enregistré sous son chemin réel ; il doit se trouver dans une racine du fichier ou sous `[server] root_parents`, et ne contenir ni le dossier d'état ni le dossier de travail des programmes. Ce contrôle est refait chaque fois que les dossiers sont mis en service : un dossier qui ne le passe plus est indisponible. La sauvegarde contient ces réglages ; `restore --settings` les remet. Le serveur tient son dossier d'état tant qu'il tourne.
+- **Comptes intégrés** ([ADR 017](../docs/adr/017-comptes-integres.md), `[auth] mode = "accounts"`). Empreintes scrypt et sessions (empreintes SHA-256) dans `<état>/accounts.json` (0600, verrou `accounts.lock`, ni sauvegardé ni restauré). Une session : 14 jours sans usage, 90 au plus. Aucun en-tête d'identité ni `X-Forwarded-*` n'est cru. Essais comptés par nom, par adresse (IPv6 : par /64) et par couple, sur cinq minutes. Changer ou redonner un mot de passe révoque les clés du compte. Le premier compte, et le mot de passe d'un administrateur du fichier, ne se donnent qu'en ligne de commande, sous le compte du serveur.
 - **Clés personnelles** ([ADR 015](../docs/adr/015-cles-et-assistants.md)). `Authorization: Bearer ibk_…` : l'identité de la propriétaire, en lecture seule (toute autre méthode est refusée, 403 `read_only_key`), jamais administrateur ; ses groupes sont ceux du proxy à la création, plus ceux de la page. Une clé avec un en-tête d'identité, ou plusieurs en-têtes `Authorization`, est refusée (401) ; le secret du proxy reste exigé. Empreintes SHA-256 dans `<état>/keys.json` (0600), ni sauvegardé ni restauré. Le client `imagebio/ai/imagebio_ai.py` n'importe rien d'imageBio : ses tests le lancent en copie, hors du paquet, sous Python 3.9 (`IMAGEBIO_OLDEST_PYTHON`, que la CI renseigne).
 
 ## Traitements du mode Cryo
@@ -264,9 +287,12 @@ src/imagebio/
   admin/store.py     page de paramètres : <état>/settings.json (sections qui remplacent celles du
                      fichier, comptes : groupes et rôle), vérifié, versionné, historique, journal
   admin/keys.py      clés personnelles : empreintes dans <état>/keys.json, expiration, révocation
+  admin/accounts.py  comptes intégrés : <état>/accounts.json (empreintes scrypt, sessions) ;
+                     locks.py : le verrou de fichier partagé par le serveur et la ligne de commande
   ai/                imagebio_ai.py (client et serveur MCP, bibliothèque standard seule, Python 3.9+),
                      SKILL.md ; servis par /api/ai/ (fichiers du paquet)
   api/               app.py (FastAPI), live.py (routes du Live), admin.py (page de paramètres),
+                     session.py (connexion, déconnexion, mot de passe, essais limités),
                      keys.py (clés personnelles, OpenAPI, fichiers pour les assistants),
                      security.py (identité, groupes, rôle, Host, secret du proxy, requêtes venues d'un
                      autre site), metrics.py (/metrics), cli.py

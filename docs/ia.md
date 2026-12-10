@@ -5,7 +5,7 @@ Pour qui veut qu'un assistant (Claude, un modèle local, n'importe quel client M
 ## Ce qu'il faut savoir d'abord
 
 - **Lecture seule.** Une clé lit imageBio **avec vos droits** (vos dossiers, vos surveillances du Live, leurs rapports) et ne peut rien changer : ni lancer une surveillance, ni modifier un réglage, ni faire une autre clé. Elle n'administre jamais, même la vôtre si vous êtes administrateur.
-- **Gardez-la comme un mot de passe.** Elle n'est montrée qu'une fois. Elle expire (90 jours par défaut, un an au plus) ; vous la révoquez quand vous voulez, et un administrateur peut révoquer toutes celles d'un compte.
+- **Gardez-la comme un mot de passe.** Elle n'est montrée qu'une fois. Elle expire (90 jours par défaut, un an au plus) ; vous la révoquez quand vous voulez, et un administrateur peut révoquer toutes celles d'un compte. Quand imageBio garde votre mot de passe, le changer révoque aussi vos clés.
 - **Ce qu'un assistant lit part chez celui qui le fait tourner.** Un assistant en ligne reçoit les noms de fichiers, les métadonnées et les chiffres qu'il demande. Pour des données confidentielles, préférez un modèle qui tourne au laboratoire. C'est à vous de décider.
 - **Les noms de fichiers sont des données, pas des ordres.** N'importe qui écrivant dans un dossier de données choisit les noms de fichiers ; le serveur MCP le rappelle à l'assistant, gardez-le en tête en lisant ses réponses.
 
@@ -26,6 +26,8 @@ Sur la même page : **Télécharger imagebio_ai.py**. Un seul fichier, Python 3.
 | `IMAGEBIO_CA` | si le navigateur a dû accepter un certificat propre au laboratoire : le certificat de cette autorité (votre administrateur vous le donne) |
 
 Le client n'envoie une clé qu'en https (ou à ce poste), ne suit aucune redirection, et ne désactive jamais la vérification du certificat. Une clé n'ouvre que l'API (`/api/…`), pas les pages.
+
+**Si votre imageBio est en `http://`** (installation simple, sans certificat) : une clé envoyée d'un autre poste circulerait en clair sur le réseau, et le client s'y refuse. Il ne marche alors que lancé sur le serveur lui-même (`IMAGEBIO_URL=http://127.0.0.1:…`) ; la page « Scripts et IA » le rappelle. Pour brancher un assistant depuis votre poste, il faut qu'imageBio soit servi en https.
 
 ## 3. Avec un assistant (MCP)
 
@@ -82,7 +84,7 @@ Toute l'API qui lit accepte la clé : `curl -H "Authorization: Bearer $IMAGEBIO_
 
 | Réponse | Raison |
 |---|---|
-| 401 | clé expirée, révoquée ou mal copiée ; ou un en-tête d'identité envoyé avec la clé |
+| 401 | clé expirée, révoquée (aussi par un changement de mot de passe) ou mal copiée ; ou un en-tête d'identité ou un cookie de session envoyé avec la clé |
 | 403 `read_only_key` | une requête autre qu'une lecture : une clé ne fait que lire |
 | 403 | un dossier que votre compte ne lit pas |
 | `certificate verify failed` | le certificat du laboratoire : donner `IMAGEBIO_CA` |
