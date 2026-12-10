@@ -255,9 +255,9 @@ def startup_notes(settings: Settings, accounts: Any, config: str | None) -> list
             )
     if not is_loopback_host(settings.host) and not settings.allowed_hosts:
         notes.append(
-            "server.allowed_hosts is not set: this server only answers under its address "
-            "(http://192.168.1.20:8000), not under a name. Give the names people type to reach it "
-            "and it answers under those, and those only."
+            "server.allowed_hosts is not set: this server only answers under its address (such "
+            f"as http://192.168.1.20:{settings.port}), not under a name. Give the names people "
+            "type to reach it and it answers under those, and those only."
         )
     return notes
 
