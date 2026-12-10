@@ -748,3 +748,229 @@ def test_a_served_request_cannot_say_it_comes_from_elsewhere(client: TestClient)
     finally:
         server.should_exit = True
         thread.join(10)
+
+
+# ── what a second, independent review found (of the code as rewritten) ───────
+def key_made_meanwhile(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, owner: TestClient, made: list[str]
+) -> None:
+    """Have ``owner`` (a session still open) make a key at the worst moment: once the keys of
+    the account were revoked, and before its new password is in force."""
+    real = AccountStore.set_password
+
+    def set_password(self: AccountStore, name: str, password: str, **how: Any) -> bool:
+        if not made:
+            made.append(make_key(owner))
+        return real(self, name, password, **how)
+
+    monkeypatch.setattr(AccountStore, "set_password", set_password)
+
+
+def test_a_key_made_while_an_administrator_gives_another_password_opens_nothing(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Revoking the keys, then changing the password, are two steps: a session of the account
+    (somebody who knows they are being locked out) made a key in between, and kept reading
+    with it for a year."""
+    bob, root, made = signed_in(client, "bob"), signed_in(client, "root"), []
+    key_made_meanwhile(client, monkeypatch, bob, made)
+    assert send(root, "PUT", "/api/admin/passwords", {"name": "bob", "password": GIVEN}).status_code == 200
+    assert made and code(with_key(client, made[0])) == (401, "authentication_required")
+    assert code(with_key(client, made[0], "/api/fs/list?path=public")) == (401, "authentication_required")
+    assert client.app.state.keys.of("bob") == []  # and it is off the lists
+    assert code(bob.get("/api/me")) == (401, "sign_in_required")
+
+
+def test_a_key_made_while_its_owner_changes_password_opens_nothing(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same from another session of the account: the one a thief holds, while the owner
+    changes the password to put them out."""
+    owner, thief, made = signed_in(client, "alice"), signed_in(client, "alice"), []
+    key_made_meanwhile(client, monkeypatch, thief, made)
+    assert send(owner, "PUT", "/api/me/password", {"current": PASSWORD, "new": OTHER}).status_code == 200
+    assert made and code(with_key(client, made[0])) == (401, "authentication_required")
+    assert client.app.state.keys.of("alice") == []
+    assert code(thief.get("/api/me")) == (401, "sign_in_required")
+    monkeypatch.undo()
+    monkeypatch.setattr(accounts_module, "_COST", {"n": 2**14, "r": 8, "p": 1})
+    assert with_key(client, make_key(owner)).json()["user"] == "alice"  # a key of the new password reads
+
+
+def test_a_key_made_just_after_the_command_line_gave_another_password_opens_nothing(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """A running server looks at the file of accounts once a second: for that long a session
+    the command line just closed is still believed, and could make a key that then outlived
+    the password."""
+    from imagebio.admin.keys import KeyStore
+
+    bob = signed_in(client, "bob")
+    before = make_key(bob)
+    client.app.state.accounts._looked_at = time.monotonic() + 3600  # the second that follows, held open
+    KeyStore(tmp_path / "state").revoke_all("bob")  # what 'imagebio account set bob' does
+    AccountStore(tmp_path / "state").set_password("bob", GIVEN, temporary=False)
+    KeyStore(tmp_path / "state").revoke_all("bob")
+    assert bob.get("/api/me").status_code == 200  # still believed, for a second
+    after = make_key(bob)
+    for key in (before, after):
+        assert code(with_key(client, key)) == (401, "authentication_required")
+    client.app.state.accounts._looked_at = 0.0
+    assert code(bob.get("/api/me")) == (401, "sign_in_required")
+    assert code(with_key(client, after)) == (401, "authentication_required")
+    assert with_key(client, make_key(signed_in(client, "bob", GIVEN))).json()["user"] == "bob"
+
+
+def test_a_key_is_worth_the_password_it_was_made_under(client: TestClient, tmp_path: Path) -> None:
+    """Whatever revokes or forgets to: a key whose file says nothing of a password, or names
+    another one, reads nothing where accounts are kept here."""
+    key = make_key(signed_in(client, "bob"))
+    assert with_key(client, key).status_code == 200
+    kept = tmp_path / "state" / "keys.json"
+    data = json.loads(kept.read_text())
+    (record,) = data["keys"].values() if isinstance(data["keys"], dict) else data["keys"]
+    assert record["account"] == client.app.state.accounts.password_id("bob")
+    for other in ("0" * 16, "", None, 7):
+        record["account"] = other
+        kept.write_text(json.dumps(data))
+        client.app.state.keys._looked_at = 0.0
+        assert code(with_key(client, key)) == (401, "authentication_required"), other
+    del record["account"]
+    kept.write_text(json.dumps(data))
+    client.app.state.keys._looked_at = 0.0
+    assert code(with_key(client, key)) == (401, "authentication_required")
+
+
+@pytest.mark.parametrize("content", [b"", b'{"schema": "imagebio.accou', b'{"schema": "something else"}'])
+def test_accounts_that_are_damaged_are_an_error_not_a_first_start(
+    client: TestClient, tmp_path: Path, content: bytes
+) -> None:
+    """A file cut short read as "no account yet": the page gave the first-start instructions,
+    and a sign-out by anybody, signed in or not, put an empty file in its place."""
+    alice = signed_in(client, "alice")
+    kept = tmp_path / "state" / "accounts.json"
+    kept.write_bytes(content)
+    client.app.state.accounts._looked_at = 0.0
+    stranger = browser(client)
+    stranger.cookies.set("imagebio_session", "t" * 43)
+    for c in (client, alice, stranger):
+        r = c.get("/api/session")
+        assert code(r) == (503, "accounts_unavailable") and "accounts.json" not in r.text
+        send(c, "DELETE", "/api/session")
+        assert kept.read_bytes() == content
+    assert code(sign_in(browser(client), "alice")) == (503, "accounts_unavailable")
+    assert code(alice.get("/api/me")) == (503, "accounts_unavailable")
+    assert [p.name for p in (tmp_path / "state").iterdir() if ".unusable-" in p.name] == []
+    # the command line mends it: the damaged file is kept beside the new one
+    AccountStore(tmp_path / "state").set_password("alice", OTHER, temporary=False)
+    assert sign_in(browser(client), "alice", OTHER).status_code == 200
+    assert len([p for p in (tmp_path / "state").iterdir() if ".unusable-" in p.name]) == 1
+
+
+def test_signing_out_without_a_session_writes_nothing(client: TestClient, tmp_path: Path) -> None:
+    kept = tmp_path / "state" / "accounts.json"
+    signed_in(client, "alice")
+    before = (kept.stat().st_ino, kept.stat().st_mtime_ns)
+    stranger = browser(client)
+    for value in ("t" * 43, "x", ""):
+        stranger.cookies.set("imagebio_session", value)
+        assert send(stranger, "DELETE", "/api/session").status_code == 200
+    assert send(browser(client), "DELETE", "/api/session").status_code == 200
+    assert (kept.stat().st_ino, kept.stat().st_mtime_ns) == before
+
+
+def test_a_temporary_password_is_not_kept_under_another_spelling(client: TestClient) -> None:
+    """Passwords are compared as typed (NFKC): the same one written with a ligature passed for
+    a new one, and the password an administrator knew stayed."""
+    root, given = signed_in(client, "root"), "ﬁrst password given"  # the ligature fi
+    assert send(root, "PUT", "/api/admin/passwords", {"name": "bob", "password": given}).status_code == 200
+    bob = browser(client)
+    assert sign_in(bob, "bob", given).json()["temporary"] is True
+    for same in ("first password given", given, "ﬁrst password given"):
+        r = send(bob, "PUT", "/api/me/password", {"current": given, "new": same})
+        assert code(r) == (400, "invalid_request"), same
+    assert bob.get("/api/session").json()["temporary"] is True
+    assert send(bob, "PUT", "/api/me/password", {"current": given, "new": OTHER}).status_code == 200
+
+
+@pytest.mark.parametrize("name", [["root"], {"root": 1}, 7, None, True])
+def test_what_is_not_a_name_is_a_request_badly_made(client: TestClient, name: object) -> None:
+    """It was looked up among the administrators of the file before being checked: a list is
+    not hashable, and the server answered with an error of its own (500)."""
+    root = signed_in(client, "root")
+    assert code(send(root, "PUT", "/api/admin/passwords", {"name": name, "password": GIVEN})) == (
+        400,
+        "invalid_request",
+    )
+
+
+def test_without_names_the_network_is_answered_under_an_address_only(tree: Tree, tmp_path: Path) -> None:
+    """Reachable from the network with no allowed_hosts, the server answered under any name:
+    a page of another site that points a name of its own at the server (DNS rebinding) could
+    then talk to the sign-in page as if it were its own."""
+    with make_client(tree, auth_mode="accounts", host="0.0.0.0", state_dir=tmp_path / "state") as c:
+        c.app.state.accounts.set_password("alice", PASSWORD, temporary=False)
+        for host, status in (
+            ("192.168.1.20", 200),
+            ("192.168.1.20:8000", 200),
+            ("[2001:db8::1]:8000", 200),
+            ("[::1]", 200),
+            ("localhost:8000", 200),
+            ("127.0.0.1", 200),
+            ("evil.example", 403),
+            ("imagebio.lab", 403),
+            ("192.168.1.20.evil.example", 403),
+            ("192.168.1", 403),
+            ("0x7f.1", 403),
+            ("2130706433", 403),
+            ("[evil.example]", 403),
+            ("", 403),
+        ):
+            r = c.get("/api/session", headers={"Host": host})
+            assert r.status_code == status, host
+            if status == 403:
+                assert r.json()["error"]["code"] == "forbidden_host" and "allowed_hosts" in r.text
+        refused = sign_in(browser(c), "alice", Host="evil.example")
+        assert code(refused)[1] == "forbidden_host" and "set-cookie" not in refused.headers
+        assert (
+            sign_in(
+                browser(c), "alice", Host="192.168.1.20:8000", Origin="http://192.168.1.20:8000"
+            ).status_code
+            == 200
+        )
+        assert c.get("/healthz", headers={"Host": "imagebio"}).status_code == 200  # health checks: any name
+        # somebody who typed a name in a browser is told what to do, and nothing of the request
+        page = c.get("/", headers={"Host": "imagebio.lab", "Accept": "text/html,*/*;q=0.8"})
+        assert page.status_code == 403 and page.headers["content-type"].startswith("text/html")
+        assert "allowed_hosts" in page.text and "imagebio.lab" not in page.text and "<script" not in page.text
+        assert "default-src 'none'" in page.headers["content-security-policy"]
+    with make_client(
+        tree,
+        auth_mode="accounts",
+        host="0.0.0.0",
+        allowed_hosts=frozenset({"imagebio.lab"}),
+        state_dir=tmp_path / "named",
+    ) as named:
+        # once names are given, they are the only ones: an address is listed like a name
+        assert named.get("/api/session", headers={"Host": "imagebio.lab"}).status_code == 200
+        assert named.get("/api/session", headers={"Host": "192.168.1.20"}).status_code == 403
+    with make_client(
+        tree, auth_mode="proxy", host="0.0.0.0", trust_network=True, state_dir=tmp_path / "proxy"
+    ) as proxied:
+        # behind a proxy nothing changes: the proxy is what the network reaches
+        assert code(proxied.get("/api/me", headers={"Host": "evil.example"})) == (
+            401,
+            "authentication_required",
+        )
+
+
+def test_a_small_picture_kept_by_the_browser_is_kept_for_its_reader(client: TestClient) -> None:
+    """Thumbnails may be shown again for five minutes without asking the server: without
+    ``Vary``, also to the next person who signs in on that browser."""
+    alice = signed_in(client, "alice")
+    for url in ("/api/datasets/thumb?path=public/gray16.tif", "/api/live/thumb?path=public/gray16.tif"):
+        r = alice.get(url)
+        assert r.status_code == 200 and "max-age=300" in r.headers["cache-control"], url
+        assert {v.strip().lower() for v in r.headers["vary"].split(",")} >= {"cookie", "authorization"}
+        again = alice.get(url, headers={"If-None-Match": r.headers["etag"]})
+        assert again.status_code == 304 and "cookie" in again.headers["vary"].lower()

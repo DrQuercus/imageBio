@@ -47,6 +47,7 @@ __all__ = [
     "AccountsUnavailableError",
     "Session",
     "normal_name",
+    "same_password",
 ]
 
 log = logging.getLogger("imagebio.accounts")
@@ -66,6 +67,9 @@ _MAX_ACCOUNTS: Final = 5000
 #: so that it can be raised: a password is hashed again at today's cost when it is next given.
 _COST: dict[str, int] = {"n": 2**15, "r": 8, "p": 3}
 _MAX_MEMORY: Final = 2**28  # what a hash read from the file may ask for, whatever it says
+#: The costs a file may name: scrypt takes time in proportion to n * r * p, and memory bounds
+#: only n * r. A cost outside these is not an account of this program.
+_COST_RANGE: Final = {"n": (2**10, 2**20), "r": (1, 32), "p": (1, 16)}
 _SALT_BYTES: Final = 16
 _HASH_BYTES: Final = 32
 _TOKEN: Final = re.compile(r"[A-Za-z0-9_-]{43}")  # secrets.token_urlsafe(32)
@@ -89,6 +93,9 @@ class Session:
     name: str
     #: The password was given by an administrator: only choosing one's own is allowed.
     temporary: bool
+    #: Which password of the account this session was opened under (it changes with every
+    #: password given): what a personal key made in this session is tied to.
+    password_id: str = ""
 
 
 def normal_name(name: object) -> str | None:
@@ -103,6 +110,11 @@ def normal_name(name: object) -> str | None:
 def _as_typed(password: str) -> str:
     """One spelling for what two keyboards send for the same characters."""
     return unicodedata.normalize("NFKC", password)
+
+
+def same_password(one: str, other: str) -> bool:
+    """Whether two texts are the same password, as passwords are compared here."""
+    return _as_typed(one) == _as_typed(other)
 
 
 def _digest(token: str) -> str:
@@ -130,6 +142,15 @@ def _number(value: object) -> bool:
     return isinstance(value, int | float) and not isinstance(value, bool)
 
 
+def _payable(cost: Mapping[str, Any]) -> bool:
+    """Whether a cost read from the file is one this program may be asked to pay."""
+    for key, (low, high) in _COST_RANGE.items():
+        value = cost.get(key)
+        if not isinstance(value, int) or isinstance(value, bool) or not low <= value <= high:
+            return False
+    return bool(cost["n"] & (cost["n"] - 1) == 0)  # scrypt wants a power of two
+
+
 def _usable(name: object, account: object) -> bool:
     """Whether an entry of the file is an account as this program writes them."""
     if not isinstance(name, str) or normal_name(name) != name or not isinstance(account, dict):
@@ -137,7 +158,8 @@ def _usable(name: object, account: object) -> bool:
     scrypt, sessions = account.get("scrypt"), account.get("sessions", [])
     return (
         isinstance(scrypt, dict)
-        and all(isinstance(scrypt.get(k), int) and not isinstance(scrypt.get(k), bool) for k in "nrp")
+        and _payable(scrypt)
+        and isinstance(account.get("id", ""), str)
         and _hex(scrypt.get("salt"), _SALT_BYTES)
         and _hex(scrypt.get("hash"), _HASH_BYTES)
         and isinstance(account.get("temporary", False), bool)
@@ -162,6 +184,8 @@ class AccountStore:
         self._raw: bytes | None = None  # the content of the file last read or written
         self._unread = True  # the file is there but its last read failed: never written over
         self._damaged = False  # the file reads but is not a file of accounts: set aside before writing
+        self._left_out: dict[str, Any] = {}  # entries of the file that are no accounts: kept as they are
+        self._stale = False  # a write failed: memory is not the file, read it again
         self._looked_at = 0.0
         self._seen: dict[str, float] = {}  # digest -> last use not yet written
         self._written_at = 0.0
@@ -181,9 +205,10 @@ class AccountStore:
         except OSError:
             self._unread = True
             return
-        if raw == self._raw and not self._unread:
+        if raw == self._raw and not self._unread and not self._stale:
             return
         self._raw, self._unread, self._damaged, self._accounts = raw, False, False, {}
+        self._left_out, self._stale = {}, False
         if raw is not None:
             try:
                 data = json.loads(raw.decode("utf-8"))
@@ -194,7 +219,9 @@ class AccountStore:
             )
             if isinstance(accounts, dict):
                 self._accounts = {n: a for n, a in accounts.items() if _usable(n, a)}
-                for name in sorted(set(accounts) - set(self._accounts))[:10]:
+                # kept, and written back as they are: a line somebody mistyped is theirs to mend
+                self._left_out = {n: a for n, a in accounts.items() if n not in self._accounts}
+                for name in sorted(self._left_out)[:10]:
                     log.error("an entry of the accounts file is not an account and is left out: %.64r", name)
             else:
                 self._damaged = True
@@ -208,18 +235,23 @@ class AccountStore:
         self._sessions = {s["hash"]: n for n, a in self._accounts.items() for s in a.get("sessions", [])}
 
     def _save(self) -> None:
+        for account in self._accounts.values():
+            for s in account.get("sessions", []):
+                s["seen"] = max(s["seen"], self._seen.get(s["hash"], 0.0))
+        kept = {n: a for n, a in self._left_out.items() if n not in self._accounts}
+        raw = (
+            json.dumps({"schema": SCHEMA, "accounts": {**kept, **self._accounts}}, indent=2, sort_keys=True)
+            + "\n"
+        ).encode()
+        if raw == self._raw and not self._damaged:
+            # nothing changed (somebody signing out who was not signed in, a refusal): nothing
+            # is written, whoever asks and however often
+            self._seen.clear()
+            return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         if self._damaged and self.path.exists():  # kept for whoever wants to see what it was
             stamp = time.strftime("%Y%m%dT%H%M%S", time.gmtime(self._clock()))
             os.replace(self.path, self.path.with_name(f"{FILE_NAME}.unusable-{stamp}"))
-            self._damaged = False
-        for account in self._accounts.values():
-            for s in account.get("sessions", []):
-                s["seen"] = max(s["seen"], self._seen.get(s["hash"], 0.0))
-        self._seen.clear()
-        raw = (
-            json.dumps({"schema": SCHEMA, "accounts": self._accounts}, indent=2, sort_keys=True) + "\n"
-        ).encode()
         staging = self.path.with_name(f".{FILE_NAME}.part")
         fd = os.open(staging, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "wb") as f:
@@ -227,30 +259,48 @@ class AccountStore:
             f.flush()
             os.fsync(f.fileno())
         os.replace(staging, self.path)
-        self._raw = raw
+        self._raw, self._left_out, self._damaged = raw, kept, False
+        self._seen.clear()
         self._written_at = self._clock()
         self._index()
 
     @contextlib.contextmanager
-    def _writing(self) -> Iterator[None]:
-        """Read, change, write, with no other thread nor process in between."""
+    def _writing(self, *, mending: bool = False) -> Iterator[None]:
+        """Read, change, write, with no other thread nor process in between. A file that is
+        not a file of accounts is only written over (after being set aside) by what gives a
+        password (``mending``): nothing a visitor can ask for replaces it."""
         with self._lock:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             with held(self.path.with_name(LOCK_NAME)):
                 self._fresh()
-                if self._unread:
-                    raise AccountsUnavailableError(
-                        "the accounts cannot be read just now: try again in a moment"
-                    )
-                yield
-                self._save()
+                self._usable_now(mending=mending)
+                try:
+                    yield
+                    self._save()
+                except BaseException:
+                    # what was changed in memory did not reach the file: memory is the file
+                    # again, or a sign-out or a password that failed would hold until the
+                    # next change, then come undone
+                    self._stale = True
+                    with contextlib.suppress(OSError):
+                        self._fresh()
+                    raise
+
+    def _usable_now(self, *, mending: bool = False) -> None:
+        """Refuse to answer from a file that did not read, or that is not a file of accounts:
+        neither is "no account" (the lock is held)."""
+        if self._unread:
+            raise AccountsUnavailableError("the accounts cannot be read just now: try again in a moment")
+        if self._damaged and not mending:
+            raise AccountsUnavailableError(
+                "the accounts file cannot be used: an account given on the command line starts another"
+            )
 
     def _reading(self) -> None:
         """What is in the file now, or an error: never an empty list for a file that did not
         read (the lock is held)."""
         self._fresh()
-        if self._unread:
-            raise AccountsUnavailableError("the accounts cannot be read just now: try again in a moment")
+        self._usable_now()
 
     def _alive(self, s: Mapping[str, Any], now: float) -> bool:
         seen = max(float(s["seen"]), self._seen.get(s["hash"], 0.0))
@@ -280,6 +330,8 @@ class AccountStore:
     def _record(self, password: str, temporary: bool) -> dict[str, Any]:
         salt = secrets.token_bytes(_SALT_BYTES)
         return {
+            # another one with every password given: what a personal key is tied to
+            "id": secrets.token_hex(8),
             "scrypt": {**_COST, "salt": salt.hex(), "hash": _scrypt(password, salt, _COST).hex()},
             "temporary": temporary,
             "changed": self._clock(),
@@ -301,7 +353,9 @@ class AccountStore:
         self.check(name, password)
         record = self._record(password, temporary)  # the slow part, outside the lock
         kept = _digest(keep) if keep is not None else None
-        with self._writing():
+        # a password given with nothing to check it against (the command line, an administrator)
+        # is what starts a file anew; one that depends on the current password cannot
+        with self._writing(mending=expecting is None):
             if expecting is not None and not self._in_force(name, expecting):
                 return False
             old = self._accounts.get(name)
@@ -315,7 +369,15 @@ class AccountStore:
     def remove(self, name: str) -> bool:
         """Remove the account and its sessions. False when there was none."""
         with self._writing():
-            return self._accounts.pop(name, None) is not None
+            left_out = self._left_out.pop(name, None) is not None  # what was no account goes too
+            return self._accounts.pop(name, None) is not None or left_out
+
+    def password_id(self, name: str) -> str | None:
+        """Which password ``name`` has now (see :class:`Session`); None without an account."""
+        with self._lock:
+            self._reading()
+            record = self._accounts.get(name)
+            return str(record.get("id", "")) if record is not None else None
 
     def accounts(self) -> list[dict[str, Any]]:
         """The accounts: name, whether the password is a temporary one, when it was last
@@ -339,7 +401,7 @@ class AccountStore:
             return name in self._accounts
 
     # ── passwords ────────────────────────────────────────────────────────────
-    def proof(self, name: str, password: object) -> str | None:
+    def proof(self, name: str, password: object, *, _again: bool = True) -> str | None:
         """What shows ``password`` is the password of ``name`` now (the hash it matched), or
         None. A name without an account takes the time an account takes; what cannot be a
         password is never hashed."""
@@ -364,10 +426,12 @@ class AccountStore:
         # hashed at another cost: once more at today's, unless it was changed meanwhile
         again = self._record(password, False)["scrypt"]
         with self._writing():
-            if not self._in_force(name, cost["hash"]):
-                return None
-            self._accounts[name]["scrypt"] = again
-        return str(again["hash"])
+            if self._in_force(name, cost["hash"]):
+                self._accounts[name]["scrypt"] = again
+                return str(again["hash"])
+        # changed meanwhile: by another sign-in that hashed it again (the password is still
+        # right, and is checked once more against what is there now), or for another password
+        return self.proof(name, password, _again=False) if _again else None
 
     def verify(self, name: str, password: object) -> bool:
         return self.proof(name, password) is not None
@@ -403,8 +467,7 @@ class AccountStore:
             if time.monotonic() - self._looked_at >= _LOOK_EVERY_S or self._unread:
                 self._looked_at = time.monotonic()
                 self._fresh()  # a session closed by another process ends at once
-            if self._unread:
-                raise AccountsUnavailableError("the accounts cannot be read just now: try again in a moment")
+            self._usable_now()
             found = self._open(digest, now)
             if found is None:
                 return None
@@ -426,12 +489,16 @@ class AccountStore:
         mine = [s for s in record.get("sessions", []) if s["hash"] == digest]
         if not mine or not self._alive(mine[0], now):
             return None
-        return Session(name, bool(record.get("temporary", False)))
+        return Session(name, bool(record.get("temporary", False)), str(record.get("id", "")))
 
     def close_session(self, token: object) -> None:
         if not isinstance(token, str) or not _TOKEN.fullmatch(token):
             return
         digest = _digest(token)
+        with self._lock:
+            self._reading()
+            if digest not in self._sessions:
+                return  # nobody's session: nothing to close, and nothing written for a stranger
         with self._writing():
             for account in self._accounts.values():
                 account["sessions"] = [s for s in account.get("sessions", []) if s["hash"] != digest]

@@ -56,6 +56,9 @@ class User:
     admin: bool = False
     #: Came with a personal key (admin/keys.py): reads only, never administers.
     by_key: bool = False
+    #: Built-in accounts: which password of the account the session was opened under
+    #: (admin/accounts.py). A personal key made in that session is tied to it.
+    password_id: str | None = None
 
 
 LOCAL_USER: Final = User("local", frozenset(), all_roots=True, admin=True)

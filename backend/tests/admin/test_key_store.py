@@ -240,3 +240,22 @@ def test_a_file_that_is_not_a_file_of_keys_is_set_aside(tmp_path: Path, clock: C
     store.create("alice", "k", 10, frozenset())
     kept = list(tmp_path.glob("keys.json.unusable-*"))
     assert len(kept) == 1 and kept[0].read_text() == "[]"
+
+
+def test_the_lock_file_of_the_keys_is_its_owner_s_alone(store: KeyStore, tmp_path: Path) -> None:
+    """It was made readable by everybody: any account of the computer could hold it, and no
+    key could then be made, revoked, or revoked with a password, for as long as it wished."""
+    store.create("alice", "script", 30, frozenset())
+    lock = tmp_path / "keys.lock"
+    assert stat.S_IMODE(lock.stat().st_mode) == 0o600
+    lock.chmod(0o644)  # one made by the version before
+    store.revoke_all("alice")
+    assert stat.S_IMODE(lock.stat().st_mode) == 0o600
+
+
+def test_a_key_says_under_which_password_it_was_made(store: KeyStore, tmp_path: Path) -> None:
+    secret, info = store.create("alice", "script", 30, frozenset(), account="0123456789abcdef")
+    assert info.account == "0123456789abcdef" and store.check(secret).account == "0123456789abcdef"  # type: ignore[union-attr]
+    assert "account" not in info.to_json()  # nobody is shown it
+    other, plain = store.create("bob", "script", 30, frozenset())
+    assert plain.account is None and store.check(other).account is None  # type: ignore[union-attr]

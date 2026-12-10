@@ -87,6 +87,10 @@ def valid_user_name(name: object) -> bool:
     )
 
 
+class _NothingToChange(Exception):
+    """Raised by a change that finds, under the lock, that there is nothing to write."""
+
+
 class SettingsFileError(ConfigError):
     """``settings.json`` cannot be used: the server does not start on half its settings (a data
     root narrowed in the interface would otherwise open again to the groups of the file)."""
@@ -614,15 +618,20 @@ class SettingsStore:
 
     def forget_account(self, name: str, *, by: str) -> bool:
         """Take back what was given to ``name`` here, when anything was: for an account that is
-        removed. Whatever the version: it can be asked again."""
-        if name not in self._accounts:
-            return False
+        removed. Whatever the version: it can be asked again. Whether anything was given is
+        decided on what the file holds once the lock is held: another process (a server, when
+        this is the command line) may have given a role since this one last read it."""
 
         def change(data: dict[str, Any]) -> str:
-            data["accounts"].pop(name, None)
+            if name not in data["accounts"]:
+                raise _NothingToChange
+            del data["accounts"][name]
             return f"compte {name} : groupes et rôle retirés"
 
-        self._commit(None, by, change)
+        try:
+            self._commit(None, by, change)
+        except _NothingToChange:
+            return False
         return True
 
     def note(self, by: str, what: str) -> None:

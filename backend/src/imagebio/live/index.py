@@ -14,11 +14,14 @@ to a client.
 from __future__ import annotations
 
 import contextlib
+import os
 import sqlite3
 import threading
 from collections.abc import Iterator
 from pathlib import Path
 from typing import IO, Final
+
+from imagebio.admin.locks import open_lock
 
 __all__ = ["LOCK_NAME", "SCHEMA_VERSION", "Index", "IndexVersionError", "hold_state_dir"]
 
@@ -41,7 +44,8 @@ def hold_state_dir(directory: Path, *, alone: bool = False) -> IO[str] | None:
         import fcntl
     except ImportError:  # not a POSIX system: no lock, and no check
         return None
-    handle = open(directory / LOCK_NAME, "a")  # noqa: SIM115 - kept open as long as the lock is held
+    # readable by its owner only: who can open a lock file can hold it
+    handle = os.fdopen(open_lock(directory / LOCK_NAME), "a")
     try:
         fcntl.flock(handle, (fcntl.LOCK_EX | fcntl.LOCK_NB) if alone else fcntl.LOCK_SH)
     except OSError:

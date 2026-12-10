@@ -51,6 +51,7 @@ from imagebio.api.keys import register_key_routes
 from imagebio.api.live import register_live_routes
 from imagebio.api.metrics import CONTENT_TYPE, TOKEN_VARIABLE, render_metrics
 from imagebio.api.security import (
+    KEPT_FOR,
     MIN_PROXY_SECRET,
     PROXY_SECRET_VARIABLE,
     SecurityMiddleware,
@@ -653,7 +654,9 @@ def create_app(
         resolved = file_of(request, path)
         _, file_id = service.info(resolved.real, options)
         etag = _etag(file_id, "thumb", options_key(options), t, z, size)
-        headers = {"ETag": etag, "Cache-Control": "private, max-age=300"}
+        # kept by the browser for a while without asking: only for whoever it was given to
+        # (signing out, or another person signing in, changes the cookie)
+        headers = {"ETag": etag, "Cache-Control": "private, max-age=300", "Vary": KEPT_FOR}
         if _not_modified(request, etag):
             return Response(status_code=304, headers=headers)
         data = render_thumbnail(service, resolved.real, size, t=t, z=z, options=options)

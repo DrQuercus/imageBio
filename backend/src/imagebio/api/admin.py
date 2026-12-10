@@ -261,13 +261,17 @@ def register_admin_routes(
         if set(body) != {"name", "password"}:
             raise InvalidRequestError("expected {name, password}")
         name, password = body["name"], body["password"]
+        kept.check(name, password)  # first: what is not a name is not looked up anywhere
         not_of_the_file(name)
-        kept.check(name, password)
         if name == user.name:
             raise InvalidRequestError("one's own password is changed with the current one")
         existed = await run_in_threadpool(kept.has, name)
         await run_in_threadpool(keys.revoke_all, name)  # first: a key must not outlive the password
         await run_in_threadpool(lambda: kept.set_password(name, password, temporary=True))
+        # and again: a session of the account could still make a key while the password was
+        # being hashed. Such a key is refused anyway (it is tied to the old password); this
+        # takes it off the lists.
+        await run_in_threadpool(keys.revoke_all, name)
         what = "mot de passe provisoire donné" if existed else "compte créé (mot de passe provisoire)"
         await run_in_threadpool(store.note, user.name, f"compte {name} : {what}")
         return _json(await run_in_threadpool(state))

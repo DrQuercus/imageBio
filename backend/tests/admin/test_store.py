@@ -259,3 +259,19 @@ def test_what_was_given_to_an_account_is_forgotten_with_it(base: Settings) -> No
         "compte bob : groupes et rôle retirés",
     ]
     assert store.version == 2  # a note changes no setting
+
+
+def test_forgetting_an_account_decides_on_what_the_file_holds_now(base: Settings) -> None:
+    """The command line read the settings, then a server gave the name the role of
+    administrator, then the command line removed the account: it found nothing to take back
+    in what it had read, and the role stayed for whoever is given that name next."""
+    command_line, server = SettingsStore(base), SettingsStore(base)
+    server.set_account("bob", ["cryoem"], True, by="root", version=server.version)
+    assert command_line.forget_account("bob", by="command line") is True
+    server.refresh()
+    assert not server.given("bob") and not server.is_admin("bob", frozenset())
+    assert server.groups_of("bob") == frozenset()
+    version = server.version
+    assert command_line.forget_account("bob", by="command line") is False  # nothing left: nothing written
+    server.refresh()
+    assert server.version == version

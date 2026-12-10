@@ -251,16 +251,15 @@ def test_a_file_that_does_not_read_is_an_error_and_is_never_written_over(
     assert store.session(token) is not None and store.accounts()[0]["name"] == "alice"
 
 
-def test_a_file_that_is_not_a_file_of_accounts_lets_nobody_in_and_is_set_aside(
+def test_a_file_that_is_not_a_file_of_accounts_is_set_aside_by_the_next_password_given(
     tmp_path: Path, clock: Clock
 ) -> None:
     (tmp_path / "accounts.json").write_text('{"schema": "something else"}')
     store = AccountStore(tmp_path, clock)
-    assert store.accounts() == [] and not store.verify("alice", PASSWORD)
     store.set_password("alice", PASSWORD, temporary=False)
     aside = [p.name for p in tmp_path.iterdir() if p.name.startswith("accounts.json.unusable-")]
     assert len(aside) == 1 and (tmp_path / aside[0]).read_text() == '{"schema": "something else"}'
-    assert store.verify("alice", PASSWORD)
+    assert store.verify("alice", PASSWORD) and [a["name"] for a in store.accounts()] == ["alice"]
 
 
 def test_an_entry_that_is_not_an_account_is_left_out(tmp_path: Path, store: AccountStore) -> None:
@@ -362,3 +361,179 @@ def test_a_rehash_does_not_undo_a_password_changed_meanwhile(
     monkeypatch.setattr(AccountStore, "_record", record)
     assert store.proof("alice", PASSWORD) is None
     assert store.verify("alice", OTHER) and not store.verify("alice", PASSWORD)
+
+
+# ── what a second, independent review found (of the code as rewritten) ───────
+TOKEN = "t" * 43  # the form of a session, and nobody's
+
+
+def test_a_file_that_is_not_a_file_of_accounts_is_not_an_empty_one(
+    tmp_path: Path, store: AccountStore
+) -> None:
+    """A truncated or mangled file used to read as "no account yet": the page then offered the
+    first-start instructions, and the first sign-out of a stranger replaced the file."""
+    token = store.sign_in("alice", PASSWORD)
+    for damaged in (b"", b'{"schema": "imagebio.accou', b'{"schema": "something else"}', b"[]"):
+        store.path.write_bytes(damaged)
+        for fresh in (store, AccountStore(tmp_path)):
+            for refused in (
+                fresh.accounts,
+                lambda fresh=fresh: fresh.has("alice"),
+                lambda fresh=fresh: fresh.password_id("alice"),
+                lambda fresh=fresh: fresh.verify("alice", PASSWORD),
+                lambda fresh=fresh: fresh.open_session("alice"),
+                lambda fresh=fresh: fresh.remove("alice"),
+                lambda fresh=fresh: fresh.close_session(token),
+                lambda fresh=fresh: fresh.close_session(TOKEN),
+                lambda fresh=fresh: fresh.set_password("alice", OTHER, temporary=False, expecting="0" * 64),
+            ):
+                with pytest.raises(AccountsUnavailableError):
+                    refused()
+        store._looked_at = 0.0
+        with pytest.raises(AccountsUnavailableError):
+            store.session(token)
+        assert store.path.read_bytes() == damaged
+        assert not [p for p in tmp_path.iterdir() if ".unusable-" in p.name]
+
+
+def test_entries_that_are_no_accounts_stay_in_the_file(tmp_path: Path, store: AccountStore) -> None:
+    """They were left out when reading, then gone for good at the next write: a line somebody
+    mistyped by hand took the account with it at the next sign-in of anybody."""
+    data = on_disk(store)
+    good = data["accounts"]["alice"]
+    mistyped = {**good, "scrypt": {**good["scrypt"], "n": "many"}}
+    data["accounts"] |= {"carol": mistyped, "erin": "a password in clear"}
+    store.path.write_text(json.dumps(data))
+    other = AccountStore(tmp_path)
+    assert other.sign_in("alice", PASSWORD) is not None  # a write
+    other.set_password("bob", PASSWORD, temporary=False)  # another
+    kept = on_disk(other)["accounts"]
+    assert kept["carol"] == mistyped and kept["erin"] == "a password in clear" and "bob" in kept
+    assert [a["name"] for a in other.accounts()] == ["alice", "bob"]
+    # given a password, or removed, the entry is an account again or is gone
+    other.set_password("carol", PASSWORD, temporary=False)
+    assert other.remove("erin") is True and other.remove("erin") is False
+    assert sorted(on_disk(other)["accounts"]) == ["alice", "bob", "carol"]
+    assert other.verify("carol", PASSWORD)
+
+
+@pytest.mark.parametrize("failing", ["fsync", "replace"])
+def test_what_could_not_be_written_is_not_believed(
+    tmp_path: Path, store: AccountStore, monkeypatch: pytest.MonkeyPatch, failing: str
+) -> None:
+    """A write that failed (disk full) left the change in memory: a session closed here and
+    open for every other process, a password changed here only, until the next write."""
+    token = store.sign_in("alice", PASSWORD)
+    before = store.path.read_bytes()
+
+    def full(*args: object, **kwargs: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(os, failing, full)
+    for change in (
+        lambda: store.close_session(token),
+        lambda: store.set_password("alice", OTHER, temporary=False),
+        lambda: store.remove("alice"),
+        lambda: store.open_session("alice"),
+    ):
+        with pytest.raises(OSError, match="No space left"):
+            change()
+    monkeypatch.undo()
+    monkeypatch.setattr(module, "_COST", dict(CHEAP))
+    assert store.path.read_bytes() == before
+    assert store.session(token) is not None and AccountStore(tmp_path).session(token) is not None
+    assert store.verify("alice", PASSWORD) and not store.verify("alice", OTHER)
+    assert store.accounts()[0]["sessions"] == 1
+
+
+def test_nothing_is_written_for_somebody_who_was_not_signed_in(store: AccountStore, clock: Clock) -> None:
+    """Signing out without a session rewrote the file and waited for the disk each time:
+    anybody could keep the server writing."""
+    token = store.sign_in("alice", PASSWORD)
+    clock.now += 5
+    assert store.session(token) is not None  # a use not written yet
+    before = (store.path.stat().st_ino, store.path.stat().st_mtime_ns, store.path.read_bytes())
+    for _ in range(3):
+        store.close_session(TOKEN)
+        store.close_session("not even the form of one")
+    assert (store.path.stat().st_ino, store.path.stat().st_mtime_ns, store.path.read_bytes()) == before
+    store.close_session(token)  # somebody's: written
+    assert store.path.read_bytes() != before and store.session(token) is None
+
+
+@pytest.mark.parametrize(
+    "cost",
+    [
+        {"p": 10**6},  # hours of one processor for each attempt, within the memory allowed
+        {"p": 0},
+        {"r": 0},
+        {"r": 2**20},
+        {"n": 2**21},
+        {"n": 2**14 + 1},  # scrypt wants a power of two
+        {"n": 2},
+        {"n": True},
+        {"p": 1.0},
+    ],
+)
+def test_a_cost_this_program_would_never_write_is_no_account(
+    tmp_path: Path, store: AccountStore, cost: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only the memory was bounded: the file could name a cost that keeps a processor busy for
+    hours at each attempt on that name (two of them stop every sign-in)."""
+    data = on_disk(store)
+    data["accounts"]["alice"]["scrypt"] |= cost
+    store.path.write_text(json.dumps(data))
+    monkeypatch.setattr(module, "_scrypt", lambda *a, **k: pytest.fail("hashed at a cost of the file"))
+    assert AccountStore(tmp_path).accounts() == []
+
+
+def test_two_sign_ins_at_an_older_cost_both_get_in(
+    store: AccountStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both verify the password against the old hash; the first to hash it again at today's
+    cost made the other one fail, with the right password."""
+    monkeypatch.setattr(module, "_COST", {"n": 2**13, "r": 8, "p": 2})
+    real, inner = store._record, []
+
+    def record_while_another_signs_in(password: str, temporary: bool) -> dict[str, Any]:
+        if not inner:
+            inner.append(None)
+            inner[0] = store.sign_in("alice", PASSWORD)  # the whole of another sign-in, in between
+        return real(password, temporary)
+
+    monkeypatch.setattr(store, "_record", record_while_another_signs_in)
+    token = store.sign_in("alice", PASSWORD)
+    assert token is not None and inner[0] is not None
+    assert store.session(token) is not None and store.session(inner[0]) is not None
+    assert {k: on_disk(store)["accounts"]["alice"]["scrypt"][k] for k in "nrp"} == {
+        "n": 2**13,
+        "r": 8,
+        "p": 2,
+    }
+    assert store.sign_in("alice", OTHER) is None
+
+
+def test_two_spellings_of_one_password_are_one_password() -> None:
+    assert module.same_password("ﬁne and long enough", "fine and long enough")  # the ligature fi
+    assert module.same_password("cafe\u0301 au lait", "caf\u00e9 au lait")
+    assert not module.same_password("Fine and long enough", "fine and long enough")
+
+
+def test_every_password_given_has_another_identity(
+    store: AccountStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What a personal key is tied to: it changes whenever a password is given, also the same
+    one again, and only then."""
+    first = store.password_id("alice")
+    token = store.sign_in("alice", PASSWORD)
+    assert first and len(first) == 16 and store.session(token).password_id == first  # type: ignore[union-attr]
+    assert store.password_id("nobody") is None
+    monkeypatch.setattr(module, "_COST", {"n": 2**13, "r": 8, "p": 2})
+    assert store.sign_in("alice", PASSWORD) is not None  # hashed again at today's cost: the same password
+    assert store.password_id("alice") == first
+    store.set_password("alice", PASSWORD, temporary=False, keep=token)
+    second = store.password_id("alice")
+    assert second and second != first and store.session(token).password_id == second  # type: ignore[union-attr]
+    store.set_password("alice", OTHER, temporary=True)
+    assert store.password_id("alice") not in (first, second)
+    assert first not in store.path.read_text() and second not in store.path.read_text()

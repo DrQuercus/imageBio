@@ -134,6 +134,12 @@ expect 403 "a request sent by another site is refused" --cookie "$root" --reques
 expect 403 "signing in from another site too" --request POST "${json[@]}" -H "Origin: http://evil.example" \
     --data "$(credentials root "$password")" "$base/api/session"
 expect 200 "and the session it aimed at is still open" --cookie "$root" "$base/api/me"
+# no allowed_hosts in the example: an address is answered, a name somebody pointed here is not
+expect 403 "the server does not answer under a name it was not given" -H "Host: imagebio.evil.example" \
+    "$base/api/session"
+expect 403 "nor does it sign anybody in under one" --request POST "${json[@]}" -H "Host: imagebio.evil.example" \
+    --data "$(credentials root "$password")" "$base/api/session"
+expect 200 "health checks are answered under any name" -H "Host: imagebio" "$base/healthz"
 
 echo "── a second account, made in the page ──"
 expect 200 "the administrator makes an account with a temporary password" --cookie "$root" --request PUT \

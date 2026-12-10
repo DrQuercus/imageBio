@@ -29,7 +29,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
 
-from imagebio.admin.accounts import SESSION_MAX_S, AccountStore, normal_name
+from imagebio.admin.accounts import SESSION_MAX_S, AccountStore, normal_name, same_password
 from imagebio.admin.keys import KeyStore
 from imagebio.api.admin import json_body
 from imagebio.api.security import SESSION_COOKIE, session_token, session_user
@@ -318,7 +318,7 @@ def register_session_routes(
             raise BadCredentials("wrong password")
         counted.succeeded(who)
         store.check(user.name, new)
-        if new == current:
+        if same_password(new, current):  # as passwords are compared: another spelling is the same
             raise InvalidRequestError("the new password is the current one")
         if keys is not None:
             await run_in_threadpool(keys.revoke_all, user.name)
@@ -328,5 +328,7 @@ def register_session_routes(
         )
         if not changed:  # reset or removed by an administrator meanwhile: theirs stands
             raise BadCredentials("wrong password")
+        if keys is not None:  # those another session of the account made meanwhile (see admin.py)
+            await run_in_threadpool(keys.revoke_all, user.name)
         log.info("account %s: password changed by its owner", user.name)
         return _json({"user": user.name, "temporary": False})

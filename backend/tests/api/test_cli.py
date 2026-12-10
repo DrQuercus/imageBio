@@ -281,12 +281,13 @@ def test_serve_says_when_nobody_can_sign_in_yet(
     assert "imagebio account set" not in capsys.readouterr().out
 
 
-def test_serve_says_when_it_answers_under_any_name(
+def test_serve_says_when_it_answers_under_its_address_only(
     accounts_config: Path, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
     monkeypatch.setattr("uvicorn.run", lambda app, **kw: None)
     assert cli.main(["serve", "--config", str(accounts_config)]) == 0
-    assert "server.allowed_hosts is not set" in capsys.readouterr().out  # reachable from the network
+    out = capsys.readouterr().out  # reachable from the network, and no name given
+    assert "server.allowed_hosts is not set" in out and "only answers under its address" in out
     alone = accounts_config.with_name("alone.toml")
     alone.write_text(accounts_config.read_text().replace('host = "0.0.0.0"', 'host = "127.0.0.1"'))
     assert cli.main(["serve", "--config", str(alone)]) == 0
@@ -314,3 +315,114 @@ def test_with_its_own_accounts_the_server_believes_no_forwarded_header(
     )
     assert cli.main(["serve", "--config", str(proxy)]) == 0
     assert calls[1]["proxy_headers"] is True  # behind its proxy, the proxy says who asked
+
+
+# ── what a second, independent review found (of the code as rewritten) ───────
+def test_account_says_when_it_made_the_state_directory(
+    accounts_config: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    """Typed as root on a fresh installation (sudo without -u), the command made the state
+    directory for root, found that it belonged to whoever ran it, and said nothing: the server
+    then could not use its own state."""
+    typed(monkeypatch, "correct horse battery")
+    assert account(accounts_config, "set", "louis", "--admin", "--password-stdin") == 0
+    assert (
+        "the state directory did not exist and was made for the account that ran" in capsys.readouterr().out
+    )
+    typed(monkeypatch, "another long password")
+    assert account(accounts_config, "set", "louis", "--password-stdin") == 0
+    assert "state directory" not in capsys.readouterr().out  # it was there: nothing to say
+
+
+def test_account_says_when_the_state_directory_cannot_be_made(
+    accounts_config: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    real = Path.mkdir
+
+    def mkdir(self: Path, *args: Any, **kwargs: Any) -> None:
+        if self == tmp_path / "state":
+            raise PermissionError(13, "Permission denied", str(self))
+        real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", mkdir)
+    typed(monkeypatch, "correct horse battery")
+    assert account(accounts_config, "set", "louis", "--admin", "--password-stdin") == 2
+    err = capsys.readouterr().err
+    assert "cannot be made by this account" in err and str(tmp_path) not in err
+
+
+def test_a_damaged_accounts_file_is_said_and_mended_on_the_command_line(
+    accounts_config: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    """A file cut short was "0 account(s)" for the list and "no account yet" for the server."""
+    typed(monkeypatch, "correct horse battery")
+    assert account(accounts_config, "set", "louis", "--admin", "--password-stdin") == 0
+    kept = tmp_path / "state" / "accounts.json"
+    kept.write_text(kept.read_text()[:40])
+    damaged = kept.read_bytes()
+    capsys.readouterr()
+    assert account(accounts_config, "list") == 2
+    assert "the accounts file cannot be used" in capsys.readouterr().err
+    assert account(accounts_config, "remove", "louis") == 2
+    assert "the accounts file cannot be used" in capsys.readouterr().err
+    monkeypatch.setattr("uvicorn.run", lambda app, **kw: None)
+    assert cli.main(["serve", "--config", str(accounts_config)]) == 0
+    out = capsys.readouterr().out
+    assert "the accounts file cannot be used, nobody can sign in" in out and "no account yet" not in out
+    assert kept.read_bytes() == damaged
+    typed(monkeypatch, "another long password")
+    assert account(accounts_config, "set", "louis", "--password-stdin") == 0
+    assert "account louis (administrator): made" in capsys.readouterr().out  # the role was kept elsewhere
+    aside = [p for p in (tmp_path / "state").iterdir() if p.name.startswith("accounts.json.unusable-")]
+    assert len(aside) == 1 and aside[0].read_bytes() == damaged
+    assert account(accounts_config, "list") == 0 and "1 account(s)" in capsys.readouterr().out
+    with served(accounts_config) as client:
+        assert sign_in(client, "louis", "another long password").status_code == 200
+
+
+def test_account_set_reads_the_settings_once_the_password_is_typed(
+    accounts_config: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    """The settings were read before the question: an administrator who saved anything in the
+    page while the password was being typed made the role fail ("changed meanwhile"), after
+    the password had been set."""
+    from imagebio.admin.store import SettingsStore
+    from imagebio.core.config import Settings
+
+    asked = []
+
+    def getpass(prompt: str) -> str:
+        if not asked:  # a server, while the person types
+            server = SettingsStore(Settings.load(accounts_config))
+            server.set_account("marie", ["cryoem"], False, by="root", version=server.version)
+        asked.append(prompt)
+        return "correct horse battery"
+
+    monkeypatch.setattr("getpass.getpass", getpass)
+    assert account(accounts_config, "set", "louis", "--admin") == 0
+    assert "account louis (administrator): made" in capsys.readouterr().out and len(asked) == 2
+    after = SettingsStore(Settings.load(accounts_config))
+    assert after.is_admin("louis", frozenset()) and after.groups_of("marie") == frozenset({"cryoem"})
+
+
+def test_a_key_made_before_the_command_line_gave_another_password_opens_nothing(
+    accounts_config: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The command line revokes the keys, then changes the password; a server that runs looks
+    at the accounts once a second, and until then a session of the account still made keys."""
+    typed(monkeypatch, "correct horse battery")
+    assert account(accounts_config, "set", "louis", "--admin", "--password-stdin") == 0
+    with served(accounts_config) as client:
+        assert sign_in(client, "louis", "correct horse battery").status_code == 200
+        client.app.state.accounts._looked_at = float("inf")  # the second that follows, held open
+        typed(monkeypatch, "another long password")
+        assert account(accounts_config, "set", "louis", "--password-stdin") == 0
+        made = client.post("/api/me/keys", json={"name": "script", "days": 7})
+        assert made.status_code == 201  # the session is still believed, for a second
+        reader = served(accounts_config)
+        assert (
+            reader.get("/api/me", headers={"Authorization": f"Bearer {made.json()['key']}"}).status_code
+            == 401
+        )
+        client.app.state.accounts._looked_at = 0.0
+        assert client.get("/api/me").status_code == 401

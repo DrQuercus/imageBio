@@ -273,3 +273,22 @@ def test_the_settings_changed_in_the_settings_page_are_backed_up_and_restored(tm
     empty = backup(Settings(state_dir=tmp_path / "nothing"), tmp_path / "backups2")
     with pytest.raises(ConfigError, match="nothing to restore"):
         restore(settings, empty, force=True)
+
+
+def test_the_lock_of_the_state_directory_is_its_owner_s_alone(tmp_path: Path) -> None:
+    """It was made readable by everybody: any account of the computer could hold it alone, and
+    the server then refused to start (it believes a restore is running)."""
+    import stat
+
+    from imagebio.live.index import LOCK_NAME, hold_state_dir
+
+    held = hold_state_dir(tmp_path)
+    if held is None:  # not a POSIX system: no lock
+        pytest.skip("no file lock on this system")
+    held.close()
+    assert stat.S_IMODE((tmp_path / LOCK_NAME).stat().st_mode) == 0o600
+    (tmp_path / LOCK_NAME).chmod(0o644)  # one made by the version before
+    again = hold_state_dir(tmp_path)
+    assert again is not None
+    again.close()
+    assert stat.S_IMODE((tmp_path / LOCK_NAME).stat().st_mode) == 0o600

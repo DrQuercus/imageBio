@@ -15,7 +15,7 @@ from fastapi import FastAPI, Query, Request
 from fastapi import Path as PathParam
 from fastapi.responses import Response
 
-from imagebio.api.security import current_user
+from imagebio.api.security import KEPT_FOR, current_user
 from imagebio.core.config import Settings
 from imagebio.core.errors import ImageBioError, InvalidRequestError, NotFoundError
 from imagebio.core.model import json_safe
@@ -305,7 +305,7 @@ def register_live_routes(app: FastAPI, settings: Settings, roots: RootSet, live:
         data, file_id = live.thumbnail(resolved.real, size)
         identity = repr((file_id.path, file_id.size, file_id.mtime_ns, "thumb", size)).encode()
         etag = f'W/"{hashlib.sha256(identity).hexdigest()[:32]}"'
-        headers = {"ETag": etag, "Cache-Control": _THUMB_CACHE}
+        headers = {"ETag": etag, "Cache-Control": _THUMB_CACHE, "Vary": KEPT_FOR}
         wanted = [t.strip() for t in request.headers.get("if-none-match", "").split(",")]
         if etag in wanted or etag.removeprefix("W/") in wanted:
             return Response(status_code=304, headers=headers)

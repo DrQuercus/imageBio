@@ -4,8 +4,9 @@
 [server]
 host = "0.0.0.0"       # inside the container; docker-compose.yml publishes the port
 port = 8000
-# The names and addresses people type to reach this server. Once given, a request under any
-# other name is refused; until then the server says so when it starts.
+# Until names are given here, the server only answers under its address (http://192.168.1.20),
+# never under a name. To be reached under a name, list every name and address people type:
+# a request under anything else is then refused.
 # allowed_hosts = ["imagebio.lab.example", "192.168.1.20"]
 metrics = true         # /metrics: to the container itself, or to the bearer of IMAGEBIO_METRICS_TOKEN
 

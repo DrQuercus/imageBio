@@ -17,6 +17,7 @@ believed, and nothing is served but the open routes.
 from __future__ import annotations
 
 import hmac
+import ipaddress
 import json
 import re
 from collections.abc import Awaitable, Callable, MutableMapping
@@ -30,6 +31,7 @@ from imagebio.core.errors import AccessDeniedError, ImageBioError
 from imagebio.fs.roots import LOCAL_USER, User
 
 __all__ = [
+    "KEPT_FOR",
     "MIN_PROXY_SECRET",
     "PROXY_SECRET_HEADER",
     "PROXY_SECRET_VARIABLE",
@@ -49,7 +51,21 @@ MIN_PROXY_SECRET: Final = 24  # characters: it is generated, never typed
 SESSION_COOKIE: Final = "imagebio_session"
 
 _LOOPBACK_NAMES: Final = frozenset({"localhost", "127.0.0.1", "[::1]"})
+#: What tells one person from another in a request: an answer a browser may keep without asking
+#: again (``max-age``) is kept under these (``Vary``), so that it is not shown to the next person
+#: who uses that browser.
+KEPT_FOR: Final = "Cookie, Authorization"
 _NAME: Final = re.compile(r"[^\x00-\x1f\x7f,]{1,256}")
+#: Shown to a browser that asks for a page under a name the server does not answer under.
+_FORBIDDEN_HOST_PAGE: Final = (
+    '<!doctype html>\n<html lang="fr">\n<meta charset="utf-8">\n<title>imageBio</title>\n'
+    "<h1>imageBio ne r\u00e9pond pas sous ce nom</h1>\n"
+    "<p>Utilisez l'adresse du serveur telle qu'on vous l'a donn\u00e9e "
+    "(par exemple <code>http://192.168.1.20</code>).</p>\n"
+    "<p>Si vous administrez ce serveur\u00a0: ajoutez ce nom \u00e0 <code>allowed_hosts</code>, "
+    "section <code>[server]</code> du fichier de configuration, puis red\u00e9marrez imageBio.</p>\n"
+    "</html>\n"
+).encode()
 _MAX_GROUPS: Final = 256
 _SECURITY_HEADERS: Final = (
     (b"x-content-type-options", b"nosniff"),
@@ -131,10 +147,17 @@ def session_user(request: Request, settings: Settings, *, temporary_too: bool = 
         raise PasswordChangeRequired("choose a password of your own first")
     store = getattr(request.app.state, "store", None)
     if store is None:
-        return User(found.name, frozenset(), admin=found.name in settings.admins)
+        return User(
+            found.name, frozenset(), admin=found.name in settings.admins, password_id=found.password_id
+        )
     store.refresh()
     store.saw(found.name, frozenset())
-    return User(found.name, store.groups_of(found.name), admin=store.is_admin(found.name, frozenset()))
+    return User(
+        found.name,
+        store.groups_of(found.name),
+        admin=store.is_admin(found.name, frozenset()),
+        password_id=found.password_id,
+    )
 
 
 def proxy_groups(request: Request, settings: Settings) -> frozenset[str]:
@@ -159,8 +182,14 @@ def _key_user(request: Request, settings: Settings, key: str) -> User:
     if found is None or other:
         raise AuthenticationRequired("authentication required")
     accounts = getattr(request.app.state, "accounts", None)
-    if accounts is not None and not accounts.has(found.user):  # the key of an account that is gone
-        raise AuthenticationRequired("authentication required")
+    if accounts is not None:
+        # A key is worth what the password it was made under is worth: once the account has
+        # another one (changed, given again, on the command line or by another server), or is
+        # gone, the key opens nothing. Revoking the keys when the password changes is not
+        # enough: a session that is about to end can still make one in between.
+        current = accounts.password_id(found.user)
+        if not current or found.account is None or not hmac.compare_digest(found.account, current):
+            raise AuthenticationRequired("authentication required")
     if request.method not in _KEY_METHODS:
         raise AccessDeniedError("a personal key only reads")
     store = getattr(request.app.state, "store", None)
@@ -215,6 +244,19 @@ def host_name(header: str) -> str:
     return host.rstrip(".")
 
 
+def is_address(name: str) -> bool:
+    """Whether a host, as :func:`host_name` gives it, is an address written out or a name of
+    this computer itself. A page of another site cannot be served under either: its own name
+    is what the browser sends, wherever that name was made to point."""
+    if name in _LOOPBACK_NAMES:
+        return True
+    try:
+        ipaddress.ip_address(name[1:-1] if name.startswith("[") and name.endswith("]") else name)
+    except ValueError:
+        return False
+    return True
+
+
 def host_and_port(authority: str) -> tuple[str, str]:
     """The host (as :func:`host_name` gives it) and the port of ``host[:port]``; the port is
     empty when it is not written."""
@@ -231,6 +273,10 @@ class SecurityMiddleware:
 
     The Host check is enforced when the server is bound to loopback (the allowed names are then
     the loopback names plus ``settings.allowed_hosts``) or when ``allowed_hosts`` is configured.
+    With built-in accounts it is always enforced, since the sign-in page is then what the
+    network reaches: until ``allowed_hosts`` says under which names, the server answers under
+    an address (``192.168.1.20``) or a name of this computer itself, never under a name that
+    somebody else could have pointed at it.
 
     Requests other than GET and HEAD carry no secret of their own (the identity comes from the
     reverse proxy, or there is none in standalone mode), so a page of another site could send
@@ -258,6 +304,8 @@ class SecurityMiddleware:
         self.allowed = (_LOOPBACK_NAMES | settings.allowed_hosts) if loopback else settings.allowed_hosts
         self.enforce = loopback or bool(settings.allowed_hosts)
         self.proxied = settings.auth_mode == "proxy"
+        #: Built-in accounts, reachable from the network, no name given: addresses only.
+        self.by_address = settings.auth_mode == "accounts" and not self.enforce
         # a scraper with the metrics token asks by whatever name it knows the server under
         self.open_paths = _OPEN_PATHS | ({"/metrics"} if settings.metrics and metrics_token else set())
         self.public_names = settings.allowed_hosts
@@ -290,9 +338,33 @@ class SecurityMiddleware:
             await send({"type": "http.response.body", "body": body})
 
         hosts = [value.decode("latin-1") for name, value in scope["headers"] if name == b"host"]
-        known_host = len(hosts) == 1 and host_name(hosts[0]) in self.allowed
-        if self.enforce and scope["path"] not in self.open_paths and not known_host:
-            await refuse("forbidden_host", "forbidden host")
+        known_host = len(hosts) == 1 and (
+            is_address(host_name(hosts[0])) if self.by_address else host_name(hosts[0]) in self.allowed
+        )
+        if (self.enforce or self.by_address) and scope["path"] not in self.open_paths and not known_host:
+            if scope["method"] == "GET" and any(
+                name == b"accept" and b"text/html" in value for name, value in scope["headers"]
+            ):
+                # somebody typed this name in a browser: say what to do, in words (the page
+                # holds nothing of the request, and no script)
+                await send_with_headers(
+                    {
+                        "type": "http.response.start",
+                        "status": 403,
+                        "headers": [
+                            (b"content-type", b"text/html; charset=utf-8"),
+                            (b"content-length", str(len(_FORBIDDEN_HOST_PAGE)).encode()),
+                            (b"cache-control", b"no-store"),
+                        ],
+                    }
+                )
+                await send({"type": "http.response.body", "body": _FORBIDDEN_HOST_PAGE})
+                return
+            await refuse(
+                "forbidden_host",
+                "this server does not answer under this name: use its address, or have the name "
+                "added to server.allowed_hosts",
+            )
             return
         if self.proxy_secret is not None and scope["path"] not in self.open_paths:
             # not from the proxy: neither its identity headers nor what it says of the outside

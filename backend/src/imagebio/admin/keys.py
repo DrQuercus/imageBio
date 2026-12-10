@@ -24,11 +24,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
+from imagebio.admin.locks import held
 from imagebio.core.errors import ImageBioError, InvalidRequestError, NotFoundError
 
 __all__ = ["FILE_NAME", "PREFIX", "KeyInfo", "KeyStore", "KeysUnavailableError"]
 
 FILE_NAME: Final = "keys.json"
+LOCK_NAME: Final = "keys.lock"
 SCHEMA: Final = "imagebio.keys"
 #: What a key starts with: the proxy recognises a key by it (and lets it through without asking
 #: for a password), the server by it too.
@@ -62,6 +64,9 @@ class KeyInfo:
     expires: float
     last_used: float | None
     groups: tuple[str, ...]  # those of the proxy when the key was made
+    #: Built-in accounts: which password of its owner the key was made under (ADR 017). The
+    #: key is worth nothing once the account has another one.
+    account: str | None = None
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -170,21 +175,12 @@ class KeyStore:
         written back by the other."""
         with self._lock:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            handle = open(self.path.with_name("keys.lock"), "a")  # noqa: SIM115 - held until the end
-            try:
-                try:
-                    import fcntl
-
-                    fcntl.flock(handle, fcntl.LOCK_EX)
-                except ImportError:  # not a POSIX system: one process only
-                    pass
+            with held(self.path.with_name(LOCK_NAME)):
                 self._fresh()
                 if self._unread:
                     raise KeysUnavailableError("the keys cannot be read just now: try again in a moment")
                 yield
                 self._save()
-            finally:
-                handle.close()
 
     @staticmethod
     def _info(k: dict[str, Any]) -> KeyInfo:
@@ -197,11 +193,15 @@ class KeyStore:
             expires=float(k["expires"]),
             last_used=k.get("last_used"),
             groups=tuple(g for g in k.get("groups", []) if isinstance(g, str)),
+            account=k["account"] if isinstance(k.get("account"), str) else None,
         )
 
     # ── what users do ────────────────────────────────────────────────────────
-    def create(self, user: str, name: object, days: object, groups: frozenset[str]) -> tuple[str, KeyInfo]:
-        """A new key of ``user``: the key itself (shown once) and what it is."""
+    def create(
+        self, user: str, name: object, days: object, groups: frozenset[str], account: str | None = None
+    ) -> tuple[str, KeyInfo]:
+        """A new key of ``user``: the key itself (shown once) and what it is. ``account``:
+        with built-in accounts, the password the session that asks was opened under."""
         if not _valid_name(name):
             raise InvalidRequestError(f"a key is named with 1 to {_MAX_NAME} characters")
         if isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= DAYS_MAX:
@@ -220,6 +220,8 @@ class KeyStore:
             "last_used": None,
             "groups": sorted(groups),
         }
+        if account is not None:
+            record["account"] = account
         with self._writing():
             mine = [k for k in self._keys.values() if k["user"] == user and k["expires"] > now]
             if len(mine) >= _MAX_PER_USER:

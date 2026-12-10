@@ -60,7 +60,12 @@ def register_key_routes(app: FastAPI, settings: Settings, keys: KeyStore) -> Non
         if set(body) - {"name", "days"}:
             raise InvalidRequestError("expected {name, days}")
         secret, info = keys.create(
-            user.name, body.get("name"), body.get("days", DAYS_DEFAULT), proxy_groups(request, settings)
+            user.name,
+            body.get("name"),
+            body.get("days", DAYS_DEFAULT),
+            proxy_groups(request, settings),
+            # built-in accounts: the key is tied to the password this session was opened under
+            account=user.password_id if settings.auth_mode == "accounts" else None,
         )
         return _json({"key": secret, **info.to_json()}, status=201)
 

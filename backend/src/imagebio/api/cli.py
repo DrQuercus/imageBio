@@ -121,12 +121,36 @@ def _password(args: argparse.Namespace) -> str:
     return first
 
 
+def _own_state(state: Path) -> bool:
+    """Make sure what this command writes in the state directory will be the server's to read:
+    the directory is the calling account's. True when the directory had to be made here: it
+    then belongs to whoever runs the command (root, when sudo was typed without ``-u``), and
+    the person is told, since the check that follows cannot tell."""
+    made = not state.is_dir()
+    if made:
+        try:
+            state.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            raise ConfigError(
+                "the state directory does not exist and cannot be made by this account: start "
+                "the server once, or make it for the account of the server"
+            ) from None
+    if hasattr(os, "geteuid") and os.stat(state).st_uid != os.geteuid():
+        # files made here would belong to this account, and the server could not read them
+        raise ConfigError(
+            "the state directory belongs to another account: run this command as the account "
+            "of the server (for example: sudo -u imagebio imagebio account ...)"
+        )
+    return made
+
+
 def _account(args: argparse.Namespace) -> int:
     """Accounts are changed in the files of the state directory, under the same locks as a
     server: one that runs sees the change within a second."""
-    from imagebio.admin.accounts import AccountStore, normal_name
+    from imagebio.admin.accounts import AccountStore, AccountsUnavailableError, normal_name
     from imagebio.admin.keys import KeyStore
     from imagebio.admin.store import SettingsStore
+    from imagebio.core.errors import ConflictError
 
     settings = Settings.load(args.config)
     if settings.auth_mode != "accounts":
@@ -144,37 +168,53 @@ def _account(args: argparse.Namespace) -> int:
             print("  ".join([row["name"], *[n for n in notes if n]]))
         print(f"{len(rows)} account(s)")
         return 0
-    state.mkdir(parents=True, exist_ok=True)
-    if hasattr(os, "geteuid") and os.stat(state).st_uid != os.geteuid():
-        # files made here would belong to this account, and the server could not read them
-        raise ConfigError(
-            "the state directory belongs to another account: run this command as the account "
-            "of the server (for example: sudo -u imagebio imagebio account ...)"
-        )
+    made_here = _own_state(state)
     name = normal_name(args.name)
     if name is None:
         accounts.check(args.name, "")  # says what a name is
         raise ConfigError("invalid name")
-    keys, store = KeyStore(state), SettingsStore(settings)
+    keys = KeyStore(state)
     if args.action == "remove":
         revoked = keys.revoke_all(name)
         removed = accounts.remove(name)
-        if not removed and not revoked and not store.given(name):
+        store = SettingsStore(settings)
+        forgotten = store.forget_account(name, by="command line")
+        if not removed and not revoked and not forgotten:
             raise ConfigError(f"no account named {name}")
-        store.forget_account(name, by="command line")
         store.note("command line", f"compte {name} : supprimé")
         print(f"account {name} removed")
         return 0
     password = _password(args)
     accounts.check(name, password)
-    existed = accounts.has(name)
+    try:
+        existed = accounts.has(name)
+    except AccountsUnavailableError:
+        existed = False  # a file that is no file of accounts: this command starts another
     keys.revoke_all(name)  # first: a key must not outlive the password it was made under
     accounts.set_password(name, password, temporary=args.temporary)
-    if args.admin and not store.is_admin(name, frozenset()):
-        store.set_account(name, sorted(store.groups_of(name)), True, by="command line", version=store.version)
+    keys.revoke_all(name)  # and again: one made meanwhile, under the password that just went
+    # read now, not before the question: a person takes their time to type a password twice,
+    # and the settings may have changed meanwhile
+    store = SettingsStore(settings)
+    for again in (True, False):
+        if not args.admin or store.is_admin(name, frozenset()):
+            break
+        try:
+            store.set_account(
+                name, sorted(store.groups_of(name)), True, by="command line", version=store.version
+            )
+        except ConflictError:  # a server changed a setting in between: look again, once
+            if not again:
+                raise
+            store.refresh()
     store.note("command line", f"compte {name} : " + ("mot de passe donné" if existed else "compte créé"))
     role = " (administrator)" if store.is_admin(name, frozenset()) else ""
     print(f"account {name}{role}: " + ("password changed, its sessions are closed" if existed else "made"))
+    if made_here:
+        print(
+            "note: the state directory did not exist and was made for the account that ran this "
+            "command: the server must run as the same account to use it"
+        )
     return 0
 
 
@@ -194,18 +234,30 @@ def server_options(settings: Settings) -> dict[str, Any]:
 
 def startup_notes(settings: Settings, accounts: Any, config: str | None) -> list[str]:
     """What the person who starts the server is told, with built-in accounts."""
+    from imagebio.admin.accounts import AccountsUnavailableError
+
     if accounts is None:
         return []
     notes = []
-    if not accounts.accounts():
+    try:
+        nobody = not accounts.accounts()
+    except AccountsUnavailableError:
         notes.append(
-            "no account yet, nobody can sign in: make the first one with\n"
+            "the accounts file cannot be used, nobody can sign in: give an account its password "
+            "again and the file is made anew (the old one is kept beside it)\n"
             "    imagebio account set NAME --admin" + (f" --config {config}" if config else "")
         )
+    else:
+        if nobody:
+            notes.append(
+                "no account yet, nobody can sign in: make the first one with\n"
+                "    imagebio account set NAME --admin" + (f" --config {config}" if config else "")
+            )
     if not is_loopback_host(settings.host) and not settings.allowed_hosts:
         notes.append(
-            "server.allowed_hosts is not set: requests are answered under any name. Give the names "
-            "and addresses people type to reach this server, and the others are refused."
+            "server.allowed_hosts is not set: this server only answers under its address "
+            "(http://192.168.1.20:8000), not under a name. Give the names people type to reach it "
+            "and it answers under those, and those only."
         )
     return notes
 

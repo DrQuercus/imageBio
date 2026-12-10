@@ -7,8 +7,9 @@
 [server]
 host = "0.0.0.0"       # every network of this machine; or the address of one of them
 port = 8000            # users type http://imagebio.lab.example:8000 (for port 80, see imagebio.service)
-# The names and addresses people type to reach this server: a request under any other name
-# is refused.
+# Every name and address people type to reach this server: a request under anything else is
+# refused. Without this line the server only answers under its address (http://192.168.1.20:8000),
+# never under a name.
 allowed_hosts = ["imagebio.lab.example"]
 metrics = true         # /metrics: to this machine, or to the bearer of IMAGEBIO_METRICS_TOKEN
 
