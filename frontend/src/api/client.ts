@@ -22,6 +22,7 @@ import type {
   LiveSummary,
   LiveWatch,
   Me,
+  SessionState,
   PicksResponse,
   Plane,
   PlaneArray,
@@ -68,6 +69,11 @@ export function buildQuery(params: Params, options?: ReaderOptions): string {
 
 type Method = "GET" | "POST" | "PUT" | "DELETE";
 
+/** Sent on `window` when the server says the session is over, or that a password is to be
+ *  chosen first (built-in accounts): the page then asks who is signed in and shows the form. */
+export const SESSION_EVENT = "imagebio:session";
+const SESSION_CODES = new Set(["sign_in_required", "password_change_required"]);
+
 async function request(url: string, signal?: AbortSignal, method: Method = "GET", body?: unknown): Promise<Response> {
   const headers: Record<string, string> = { Accept: "application/json, application/octet-stream" };
   if (body !== undefined) headers["Content-Type"] = "application/json";
@@ -91,6 +97,7 @@ async function request(url: string, signal?: AbortSignal, method: Method = "GET"
     // keep the generic message.
     if (signal?.aborted || isAbort(e)) throw new DOMException("The request was cancelled", "AbortError");
   }
+  if (SESSION_CODES.has(code)) window.dispatchEvent(new Event(SESSION_EVENT));
   throw new ApiError(response.status, code, message);
 }
 
@@ -165,6 +172,16 @@ export interface SpectrumRequest extends PlaneIndex, Pick<Processing, "t_end" | 
 export const api = {
   me: (signal?: AbortSignal) => getJson<Me>("/api/me", signal),
 
+  /** Signing in and out, and one's own password, when imageBio keeps the accounts (ADR 017). */
+  session: {
+    state: (signal?: AbortSignal) => getJson<SessionState>("/api/session", signal),
+    signIn: (user: string, password: string) =>
+      getJson<{ user: string; temporary: boolean }>("/api/session", undefined, "POST", { user, password }),
+    signOut: () => getJson<{ user: null }>("/api/session", undefined, "DELETE"),
+    changePassword: (current: string, next: string) =>
+      getJson<{ user: string; temporary: boolean }>("/api/me/password", undefined, "PUT", { current, new: next }),
+  },
+
   /** The settings page, for administrators (ADR 014). Every change names the version of the
    *  settings it was made on: one made on an older version is refused (409). */
   admin: {
@@ -178,6 +195,12 @@ export const api = {
     removeAccount: (version: number, name: string) =>
       getJson<AdminState>(`/api/admin/accounts?${buildQuery({ name, version })}`, undefined, "DELETE"),
     log: (signal?: AbortSignal) => getJson<{ entries: LogEntry[] }>("/api/admin/log", signal),
+    /** Built-in accounts: make an account or give it another password (a temporary one). */
+    setPassword: (name: string, password: string) =>
+      getJson<AdminState>("/api/admin/passwords", undefined, "PUT", { name, password }),
+    /** Built-in accounts: remove an account, its sessions, its keys, its groups and role. */
+    deleteAccount: (name: string) =>
+      getJson<AdminState>(`/api/admin/passwords?${buildQuery({ name })}`, undefined, "DELETE"),
     /** Revoke every personal key of a user. */
     revokeKeys: (name: string) =>
       getJson<AdminState & { revoked: number }>(`/api/admin/keys?${buildQuery({ name })}`, undefined, "DELETE"),

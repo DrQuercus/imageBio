@@ -21,6 +21,8 @@ import {
   rootsValue,
 } from "./forms";
 import { claudeCodeCommand, DAY_CHOICES, lifeLeft, mcpConfig, shellExample } from "./assistant";
+import { UserMenu } from "../components/UserMenu";
+import { passwordProblem, travelsInClear } from "../state/passwords";
 
 const TABS = [
   { key: "me", label: "Mon compte", admin: false },
@@ -104,7 +106,7 @@ export function SettingsView({ tab, onTab, onViewer, onLive }: Props) {
           <button className="on" data-testid="mode-settings">Paramètres</button>
         </div>
         <span className="spacer" />
-        {me && me.auth_mode !== "none" && <span className="user">{me.user}</span>}
+        <UserMenu me={me} />
       </header>
       <nav className="settings-tabs" aria-label="Paramètres">
         {shown.map((t) => (
@@ -159,17 +161,24 @@ function MyAccount({ me }: { me: Me }) {
         <dt>Nom</dt>
         <dd data-testid="me-name">{me.user}</dd>
         <dt>Connexion</dt>
-        <dd>{me.auth_mode === "none" ? "poste seul (aucun mot de passe)" : "par le serveur d'accès (proxy)"}</dd>
+        <dd data-testid="me-auth">
+          {me.auth_mode === "none" ? "poste seul (aucun mot de passe)" : me.auth_mode === "accounts" ? "compte d'imageBio (nom et mot de passe)" : "par le serveur d'accès (proxy)"}
+        </dd>
         <dt>Rôle</dt>
         <dd data-testid="me-role">{me.admin ? "administrateur" : "utilisateur"}</dd>
         {me.auth_mode !== "none" && (
           <>
             <dt>Groupes</dt>
             <dd data-testid="me-groups">
-              {proxyGroups.length ? proxyGroups.join(", ") : "—"} <span className="note">(du serveur d'accès)</span>
+              {me.auth_mode === "proxy" && (
+                <>
+                  {proxyGroups.length ? proxyGroups.join(", ") : "—"} <span className="note">(du serveur d'accès)</span>
+                </>
+              )}
+              {me.auth_mode === "accounts" && me.groups_given.length === 0 && "—"}
               {me.groups_given.length > 0 && (
                 <>
-                  <br />
+                  {me.auth_mode === "proxy" && <br />}
                   {me.groups_given.join(", ")} <span className="note">(donnés par un administrateur)</span>
                 </>
               )}
@@ -187,8 +196,57 @@ function MyAccount({ me }: { me: Me }) {
             : "aucun"}
         </dd>
       </dl>
-      <p className="note">Le mot de passe se change auprès du serveur d'accès (le compte du laboratoire ou l'authentification unique), pas ici.</p>
+      {me.auth_mode === "proxy" && (
+        <p className="note">Le mot de passe se change auprès du serveur d'accès (le compte du laboratoire ou l'authentification unique), pas ici.</p>
+      )}
+      {me.auth_mode === "accounts" && <OwnPassword name={me.user} />}
     </section>
+  );
+}
+
+/** Built-in accounts: change one's password, knowing the current one. */
+function OwnPassword({ name }: { name: string }) {
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [again, setAgain] = useState("");
+  const [said, setSaid] = useState<{ text: string; bad: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const change = () => {
+    const refused = passwordProblem(name, next, again) ?? (next === current ? "Le nouveau mot de passe est le même que l'actuel." : null);
+    if (refused !== null) return setSaid({ text: refused, bad: true });
+    setBusy(true);
+    setSaid(null);
+    api.session
+      .changePassword(current, next)
+      .then(() => {
+        setCurrent("");
+        setNext("");
+        setAgain("");
+        setSaid({ text: "Mot de passe changé. Vos autres sessions sont fermées et vos clés personnelles révoquées.", bad: false });
+      })
+      .catch((e) => setSaid({ text: message(e), bad: true }))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <>
+      <h3>Changer mon mot de passe</h3>
+      <p className="note">
+        10 caractères au moins ; une phrase convient très bien. Les autres sessions ouvertes avec ce compte sont fermées, et
+        ses clés personnelles révoquées (onglet « Scripts et IA » pour en refaire).
+        {travelsInClear(window.location) && " Ce serveur est en http : ne réutilisez pas ici un mot de passe qui sert ailleurs."}
+      </p>
+      <form className="settings-form own-password" data-testid="own-password"
+        onSubmit={(e) => {
+          e.preventDefault();
+          change();
+        }}>
+        <input type="password" value={current} placeholder="mot de passe actuel" aria-label="Mot de passe actuel" autoComplete="current-password" data-testid="own-current" onChange={(e) => setCurrent(e.target.value)} />
+        <input type="password" value={next} placeholder="nouveau mot de passe" aria-label="Nouveau mot de passe" autoComplete="new-password" data-testid="own-new" onChange={(e) => setNext(e.target.value)} />
+        <input type="password" value={again} placeholder="encore une fois" aria-label="Nouveau mot de passe, encore une fois" autoComplete="new-password" data-testid="own-again" onChange={(e) => setAgain(e.target.value)} />
+        <button type="submit" disabled={busy || !current || !next || !again} data-testid="own-change">Changer le mot de passe</button>
+      </form>
+      <div className={`said ${said?.bad ? "warn" : ""}`} role="status" data-testid="own-said">{said?.text}</div>
+    </>
   );
 }
 
@@ -246,6 +304,13 @@ function ScriptsAndAI({ me }: { me: Me }) {
     <section className="settings-section" data-testid="settings-ai">
       <h2>Clés personnelles</h2>
       {error && <div className="note warn" data-testid="keys-error">{error}</div>}
+      {!standalone && travelsInClear(window.location) && (
+        <p className="note warn" data-testid="ai-http">
+          Ce serveur est en http : une clé envoyée d'un autre poste circulerait en clair sur le réseau. Le client fourni
+          (imagebio_ai.py) s'y refuse : il n'envoie une clé en http qu'à ce poste même. Pour brancher un assistant depuis un
+          autre poste, il faut servir imageBio en https.
+        </p>
+      )}
       {standalone ? (
         <p className="note" data-testid="keys-standalone">
           Poste seul : pas de clé. Les scripts et assistants de ce poste lisent imageBio à <span className="mono">{origin}</span> sans
@@ -338,9 +403,18 @@ function ScriptsAndAI({ me }: { me: Me }) {
 
 function Accounts({ state, me, save }: { state: AdminState; me: Me | null; save: Save }) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [adding, setAdding] = useState({ name: "", groups: "", admin: false });
+  const [adding, setAdding] = useState({ name: "", groups: "", admin: false, password: "" });
   const [error, setError] = useState<string | null>(null);
+  /** Built-in accounts (ADR 017): the row whose password is being given, or whose removal is asked. */
+  const [open, setOpen] = useState<{ name: string; what: "password" | "delete" } | null>(null);
+  const [given, setGiven] = useState("");
+  const auth = state.configuration.auth;
+  const builtIn = typeof auth === "object" && auth !== null && auth.mode === "accounts";
   useEffect(() => setDrafts({}), [state.version]);
+  const close = () => {
+    setOpen(null);
+    setGiven("");
+  };
 
   const send = (row: Pick<AccountRow, "name">, groupsText: string, admin: boolean) => {
     const groups = parseGroups(groupsText);
@@ -354,28 +428,51 @@ function Accounts({ state, me, save }: { state: AdminState; me: Me | null; save:
   return (
     <section className="settings-section" data-testid="settings-accounts">
       <h2>Comptes</h2>
-      <p className="note">
-        Les mots de passe restent au serveur d'accès. Ici, un administrateur donne à un nom de compte des groupes, qui
-        s'ajoutent à ceux du serveur d'accès et ouvrent les dossiers de données de ces groupes, et le rôle
-        d'administrateur. Les administrateurs nommés dans le fichier de configuration ne peuvent pas être retirés ici.
-      </p>
+      {builtIn ? (
+        <p className="note" data-testid="accounts-built-in">
+          Les comptes sont ceux d'imageBio. Un administrateur crée un compte avec un mot de passe provisoire, à transmettre de
+          vive voix : la personne choisit le sien à sa première connexion. Les groupes ouvrent les dossiers de données de ces
+          groupes. Les administrateurs nommés dans le fichier de configuration reçoivent leur mot de passe en ligne de commande
+          sur le serveur (<span className="mono">imagebio account set</span>), jamais ici.
+        </p>
+      ) : (
+        <p className="note">
+          Les mots de passe restent au serveur d'accès. Ici, un administrateur donne à un nom de compte des groupes, qui
+          s'ajoutent à ceux du serveur d'accès et ouvrent les dossiers de données de ces groupes, et le rôle
+          d'administrateur. Les administrateurs nommés dans le fichier de configuration ne peuvent pas être retirés ici.
+        </p>
+      )}
       {error && <div className="note warn" data-testid="accounts-error">{error}</div>}
       <table className="settings-table" data-testid="accounts-table">
         <thead>
-          <tr><th>Compte</th><th>Groupes donnés ici</th><th>Groupes du proxy</th><th>Administrateur</th><th>Vu</th><th title="Clés personnelles encore valides">Clés</th><th /></tr>
+          <tr>
+            <th>Compte</th><th>{builtIn ? "Groupes" : "Groupes donnés ici"}</th>
+            {builtIn ? <th>Mot de passe</th> : <th>Groupes du proxy</th>}
+            <th>Administrateur</th><th>Vu</th><th title="Clés personnelles encore valides">Clés</th><th />
+          </tr>
         </thead>
         <tbody>
           {state.accounts.map((a) => {
             const fixed = a.admin === "file" || a.admin === "group";
             const text = drafts[a.name] ?? a.groups.join(", ");
-            return (
+            const mine = a.name === me?.user;
+            // out of reach of the page: their password is given on the server itself
+            const byFile = a.admin === "file";
+            return [
               <tr key={a.name} data-testid="account-row" data-name={a.name}>
                 <td className="mono">{a.name}</td>
                 <td>
                   <input value={text} aria-label={`Groupes de ${a.name}`} data-testid="account-groups" list="known-groups"
                     onChange={(e) => setDrafts((d) => ({ ...d, [a.name]: e.target.value }))} />
                 </td>
-                <td className="note">{a.proxy_groups.join(", ") || "—"}</td>
+                {builtIn ? (
+                  <td className="note" data-testid="account-password">
+                    {!a.password ? "aucun (ne peut pas se connecter)" : a.temporary ? "provisoire, à changer" : "choisi"}
+                    {a.sessions ? ` · ${a.sessions} session${a.sessions > 1 ? "s" : ""}` : ""}
+                  </td>
+                ) : (
+                  <td className="note">{a.proxy_groups.join(", ") || "—"}</td>
+                )}
                 <td>
                   {fixed ? (
                     <span className="note">{a.admin === "file" ? "oui (fichier)" : "oui (groupe)"}</span>
@@ -402,9 +499,51 @@ function Accounts({ state, me, save }: { state: AdminState; me: Me | null; save:
                   {(a.groups.length > 0 || a.admin === "interface") && a.name !== me?.user && (
                     <button onClick={() => save("Compte", (v) => api.admin.removeAccount(v, a.name))} data-testid="account-remove" title="Retirer les groupes et le rôle donnés ici">Retirer</button>
                   )}
+                  {builtIn && !byFile && !mine && (
+                    <>
+                      <button onClick={() => (open?.name === a.name && open.what === "password" ? close() : (setGiven(""), setOpen({ name: a.name, what: "password" })))}
+                        data-testid="account-set-password" title="Donner un mot de passe provisoire : ses sessions sont fermées, ses clés révoquées">
+                        {a.password ? "Nouveau mot de passe…" : "Donner un mot de passe…"}
+                      </button>
+                      <button onClick={() => (open?.name === a.name && open.what === "delete" ? close() : setOpen({ name: a.name, what: "delete" }))}
+                        data-testid="account-delete" title="Supprimer le compte : mot de passe, sessions, clés, groupes et rôle">Supprimer…</button>
+                    </>
+                  )}
                 </td>
-              </tr>
-            );
+              </tr>,
+              open?.name === a.name && (
+                <tr key={`${a.name} sub`} className="sub" data-testid="account-sub">
+                  <td colSpan={7}>
+                    {open.what === "password" ? (
+                      <form className="settings-form" onSubmit={(e) => {
+                        e.preventDefault();
+                        const name = a.name;
+                        const password = given;
+                        close();
+                        save("Compte", () => api.admin.setPassword(name, password), () =>
+                          `${name} : mot de passe provisoire donné. Transmettez-le de vive voix ; il sera changé à la première connexion.`);
+                      }}>
+                        <span>Mot de passe provisoire de <span className="mono">{a.name}</span> :</span>
+                        <input type="text" value={given} autoComplete="off" spellCheck={false} aria-label={`Mot de passe provisoire de ${a.name}`} data-testid="account-given" onChange={(e) => setGiven(e.target.value)} />
+                        <button type="submit" disabled={[...given].length < 10} data-testid="account-give">Donner</button>
+                        <button type="button" onClick={close}>Annuler</button>
+                        <span className="note">10 caractères au moins.</span>
+                      </form>
+                    ) : (
+                      <div className="settings-form">
+                        <span>Supprimer <span className="mono">{a.name}</span> : son mot de passe, ses sessions, ses clés personnelles, ses groupes et son rôle ?</span>
+                        <button data-testid="account-delete-confirm" onClick={() => {
+                          const name = a.name;
+                          close();
+                          save("Compte", () => api.admin.deleteAccount(name), () => `${name} : compte supprimé.`);
+                        }}>Supprimer ce compte</button>
+                        <button onClick={close}>Annuler</button>
+                      </div>
+                    )}
+                  </td>
+                </tr>
+              ),
+            ];
           })}
         </tbody>
       </table>
@@ -412,20 +551,40 @@ function Accounts({ state, me, save }: { state: AdminState; me: Me | null; save:
         {state.groups.map((g) => <option key={g} value={g} />)}
       </datalist>
       <h3>Ajouter un compte</h3>
-      <p className="note">Le nom tel que le serveur d'accès le transmet (l'identifiant de connexion). La personne n'a pas besoin d'être déjà venue.</p>
+      <p className="note">
+        {builtIn
+          ? "Un nom en minuscules (lettres, chiffres, . _ - @) et un mot de passe provisoire de 10 caractères au moins, que la personne changera à sa première connexion."
+          : "Le nom tel que le serveur d'accès le transmet (l'identifiant de connexion). La personne n'a pas besoin d'être déjà venue."}
+      </p>
       <div className="settings-form">
         <input value={adding.name} placeholder="identifiant" aria-label="Identifiant du compte" data-testid="account-new-name"
           onChange={(e) => setAdding((a) => ({ ...a, name: e.target.value }))} />
+        {builtIn && (
+          <input type="text" value={adding.password} placeholder="mot de passe provisoire" aria-label="Mot de passe provisoire du compte" autoComplete="off" spellCheck={false} data-testid="account-new-password"
+            onChange={(e) => setAdding((a) => ({ ...a, password: e.target.value }))} />
+        )}
         <input value={adding.groups} placeholder="groupes, séparés par des virgules" aria-label="Groupes du compte" data-testid="account-new-groups" list="known-groups"
           onChange={(e) => setAdding((a) => ({ ...a, groups: e.target.value }))} />
         <label className="check">
           <input type="checkbox" checked={adding.admin} data-testid="account-new-admin" onChange={(e) => setAdding((a) => ({ ...a, admin: e.target.checked }))} />
           administrateur
         </label>
-        <button disabled={!adding.name.trim()} data-testid="account-add"
+        <button disabled={!adding.name.trim() || (builtIn && [...adding.password].length < 10)} data-testid="account-add"
           onClick={() => {
-            send({ name: adding.name.trim() }, adding.groups, adding.admin);
-            setAdding({ name: "", groups: "", admin: false });
+            const name = builtIn ? adding.name.trim().toLowerCase() : adding.name.trim();
+            if (!builtIn) send({ name }, adding.groups, adding.admin);
+            else {
+              const groups = parseGroups(adding.groups);
+              if (groups.error !== null) return setError(groups.error);
+              setError(null);
+              const { password, admin } = adding;
+              // the account first, then what it is given: a name without a password signs nobody in
+              save("Compte", async () => {
+                const made = await api.admin.setPassword(name, password);
+                return groups.value.length || admin ? api.admin.setAccount(made.version, name, groups.value, admin) : made;
+              }, () => `${name} : compte créé. Transmettez le mot de passe provisoire de vive voix.`);
+            }
+            setAdding({ name: "", groups: "", admin: false, password: "" });
           }}>Ajouter</button>
       </div>
     </section>

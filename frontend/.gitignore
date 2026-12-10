@@ -3,3 +3,4 @@ test-results/
 playwright-report/
 .e2e-data/
 .e2e-proxy/
+.e2e-accounts/

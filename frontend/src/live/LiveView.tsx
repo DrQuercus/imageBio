@@ -39,6 +39,7 @@ import {
   SORT_LABELS,
   type SortKey,
 } from "./store";
+import { UserMenu } from "../components/UserMenu";
 
 const PAGE = 2000;
 
@@ -250,7 +251,7 @@ export function LiveView({ dir, onViewer, onSettings }: Props) {
         </div>
         <span className="session" data-testid="live-session" title={watch?.path}>{watch ? watch.path : "aucune session"}</span>
         <span className="spacer" />
-        {me && me.auth_mode !== "none" && <span className="user">{me.user}</span>}
+        <UserMenu me={me} />
       </header>
 
       <aside className="left">

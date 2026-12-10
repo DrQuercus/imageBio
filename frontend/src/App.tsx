@@ -21,6 +21,7 @@ import { neighbour, siblingImages } from "./viewer/siblings";
 import { SpectrumView } from "./viewer/SpectrumView";
 import { type HoverInfo, type Ruler, rulerLabel, type Tool, ViewerCanvas } from "./viewer/ViewerCanvas";
 import { baseBin, clamp, clampIndex, MAX_ZOOM, MIN_ZOOM, type View } from "./viewer/view";
+import { UserMenu } from "./components/UserMenu";
 
 const DEFAULT_DISPLAY: DisplaySettings = { min: 0, max: 1, gamma: 1, invert: false, lut: "grays", auto: true };
 
@@ -505,7 +506,7 @@ export function App({ onLive, onSettings }: { onLive: () => void; onSettings: ()
           </button>
         )}
         <button onClick={() => setHelp(true)} title="Raccourcis du clavier et de la souris (?)" aria-label="Aide" data-testid="help-open">?</button>
-        {me && me.auth_mode !== "none" && <span className="user">{me.user}</span>}
+        <UserMenu me={me} />
       </header>
 
       <aside className="left">

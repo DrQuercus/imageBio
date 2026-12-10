@@ -75,8 +75,23 @@ export interface Me {
   groups_given: string[];
   /** May open the administration of the settings page. */
   admin: boolean;
-  auth_mode: "none" | "proxy";
+  auth_mode: AuthMode;
   roots: { name: string; available: boolean }[];
+}
+
+/** How people are known to the server: one local user, by a reverse proxy in front, or by the
+ *  accounts imageBio keeps itself (a name and a password asked by its own page, ADR 017). */
+export type AuthMode = "none" | "proxy" | "accounts";
+
+/** What the page asks first (`GET /api/session`). */
+export interface SessionState {
+  auth_mode: AuthMode;
+  /** Who is signed in; null: nobody (or a mode where signing in is not imageBio's business). */
+  user: string | null;
+  /** The password was given by an administrator: only choosing one's own is allowed. */
+  temporary: boolean;
+  /** Built-in accounts and none made yet: the first one is made on the command line. */
+  setup: boolean;
 }
 
 /** A data root as the settings page edits it (paths are the server's: administrators only). */
@@ -124,6 +139,11 @@ export interface AccountRow {
    *  settings page; null: not one. */
   admin: "file" | "group" | "interface" | null;
   seen: number | null;
+  /** Built-in accounts only: whether the name has a password (can sign in), whether it is a
+   *  temporary one, and how many sessions are open. */
+  password?: boolean;
+  temporary?: boolean;
+  sessions?: number;
   /** Personal keys still valid (ADR 015). */
   keys: number;
 }
